@@ -1,189 +1,119 @@
-<div align="center">
-  <img alt="OpenJarvis" src="assets/OpenJarvis_Horizontal_Logo.png" width="400">
+# OpenFriday
 
-  <p><i>Personal AI, On Personal Devices.</i></p>
+OpenFriday is a personal assistant built on the OpenJarvis framework. It runs locally with Ollama by default and can use tools to track tasks and inspect public GitHub repositories. It also supports spoken answers and a hands-free wake-word mode.
 
-  <p>
-    <a href="https://arxiv.org/abs/2605.17172"><img src="https://img.shields.io/badge/arXiv-2605.17172-b31b1b.svg" alt="arXiv"></a>
-    <a href="https://openjarvis.stanford.edu/"><img src="https://img.shields.io/badge/project-OpenJarvis-blue" alt="Project"></a>
-    <a href="https://open-jarvis.github.io/OpenJarvis/"><img src="https://img.shields.io/badge/docs-mkdocs-blue" alt="Docs"></a>
-    <img src="https://img.shields.io/badge/python-%3E%3D3.11-blue" alt="Python">
-    <img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License">
-    <a href="https://discord.gg/CMVBmDQ5Fj"><img src="https://img.shields.io/badge/discord-join-7289da?logo=discord&logoColor=white" alt="Discord"></a>
-    <a href="https://x.com/OpenJarvisAI"><img src="https://img.shields.io/badge/X-@OpenJarvisAI-black?logo=x&logoColor=white" alt="X / Twitter"></a>
-  </p>
-</div>
+> Forked from [open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis). OpenFriday keeps the upstream Apache 2.0 license; see [LICENSE](LICENSE).
 
----
+## What I added
 
-<div align="center">
-  <img alt="OpenJarvis demo reel" src="assets/openjarvis_demo_reel.webp" width="75%">
-</div>
-
----
-
-> **[Documentation](https://open-jarvis.github.io/OpenJarvis/)**
->
-> **[Project Site](https://openjarvis.stanford.edu/)**
->
-> **[Paper](https://arxiv.org/abs/2605.17172)**
->
-> **[Leaderboard](https://open-jarvis.github.io/OpenJarvis/leaderboard/)**
->
-> **[Roadmap](https://open-jarvis.github.io/OpenJarvis/development/roadmap/)**
-
-## Why OpenJarvis?
-
-Personal AI agents are exploding in popularity, but nearly all of them still route intelligence through cloud APIs. Your "personal" AI continues to depend on someone else's server. At the same time, our [Intelligence Per Watt](https://www.intelligence-per-watt.ai/) research showed that local language models already handle 88.7% of single-turn chat and reasoning queries, with intelligence efficiency improving 5.3× from 2023 to 2025. The models and hardware are increasingly ready. What has been missing is the software stack to make local-first personal AI practical.
-
-OpenJarvis is that stack. It is a framework for local-first personal AI, built around three core ideas: shared primitives for building on-device agents; evaluations that treat energy, FLOPs, latency, and dollar cost as first-class constraints alongside accuracy; and a learning loop that improves models using local trace data. The goal is simple: make it possible to build personal AI agents that run locally by default, calling the cloud only when truly necessary. OpenJarvis aims to be both a research platform and a production foundation for local AI, in the spirit of PyTorch.
-
-## Installation
-
-Pick your platform and run one command. Each installer handles [uv](https://docs.astral.sh/uv/), the Python venv, Ollama, and a starter model — about 3 minutes on broadband.
-
-| Platform | One-liner |
+| Addition | What it does |
 |---|---|
-| **macOS · Linux · WSL2** | `curl -fsSL https://open-jarvis.github.io/OpenJarvis/install.sh \| bash` |
-| **Native Windows** | `irm https://open-jarvis.github.io/OpenJarvis/install.ps1 \| iex` |
-| **Desktop GUI** | Download `.exe` / `.dmg` / `.deb` / `.rpm` / `.AppImage` from the [latest release](https://github.com/open-jarvis/OpenJarvis/releases/latest) |
+| OpenFriday branding | `friday` command, Friday persona, local Ollama starter preset, and amber frontend theme. The `jarvis` command remains available. |
+| `github_repos` tool and `repo-health-check` skill | Lists recently pushed public repositories for a GitHub username and flags stale repositories. |
+| `task_tracker` tool and `task-triage` skill | Saves dated tasks locally, lists open and overdue tasks, and marks or removes tasks. |
+| `dev_standup` agent | Combines task and repository information into a short standup summary. |
+| `friday listen` | Waits for “Friday”, sends the following request to the assistant, and speaks the reply. |
+| Spoken `ask` answers | `friday ask --speak` reads a one-shot answer aloud using the existing speech stack. |
+| `friday standup` | Runs `dev_standup` and speaks the briefing; `--no-speak` prints it only. |
+| Scheduled standup | Uses the built-in scheduler to run the standup on weekdays at 09:00 in the selected IANA timezone. |
 
-See our [Code signing policy](docs/code-signing.md) for Windows signing status,
-release approval, and privacy information.
+## Install
 
-Then `jarvis` to start. The Rust extension and larger models continue downloading in the background; `jarvis doctor` shows status.
+Install Python 3.11+, [uv](https://docs.astral.sh/uv/), and [Ollama](https://ollama.com/). The commands below work in PowerShell, macOS, and Linux shells:
 
-Prefer to read the installer before it runs? See [Review before you run](https://open-jarvis.github.io/OpenJarvis/getting-started/install/#review-before-you-run).
-
-Platform-specific notes (WSL2 setup, native-Windows scheduled-task service, desktop prerequisites, manual / contributor install): see the [installation docs](https://open-jarvis.github.io/OpenJarvis/getting-started/install/).
-
-## Quick Start
-
-```bash
-jarvis                          # start chatting (default: chat-simple)
-jarvis gui                      # start the graphical browser interface
-jarvis init --preset <name> --force  # replace config with a starter preset
+```sh
+git clone --branch feature/openfriday https://github.com/Zain-Arif2/OpenFriday.git
+cd OpenFriday
+uv sync --extra speech
+ollama pull qwen3:4b
+uv run friday init --preset friday --force
 ```
 
-`jarvis gui` starts the local API server and frontend, then opens the graphical
-chat interface in your default browser. It requires Node.js 22+ and is
-available from a source checkout; packaged desktop installers are available
-from the [latest release](https://github.com/open-jarvis/OpenJarvis/releases/latest).
+**Not run as a clean-clone install:** `feature/openfriday` currently exists only in this local checkout, so the remote fork does not yet contain this branch. `ollama pull qwen3:4b` was also not run because the Ollama CLI is not on this machine's PATH; its local API already reports that the model is installed.
 
-> Prefix `jarvis ...` with `uv run`, or `source .venv/bin/activate` first.
+The preset selects Ollama, `qwen3:4b`, the orchestrator agent, and the built-in task and GitHub tools. Add `--extra dev` to install development tools too. For voice input, configure a working speech-to-text backend and microphone; speech output also needs a supported text-to-speech backend. The `speech` extra installs the local Faster Whisper STT dependencies. On Windows, use PowerShell for the commands above. On macOS/Linux, run them in a terminal. `uv run` works on both and keeps the project environment active for each command.
 
-| Preset | What it does |
+## Configure
+
+Set these environment variables when needed:
+
+| Variable | Purpose |
 |---|---|
-| `morning-digest-mac` / `morning-digest-linux` / `morning-digest-minimal` | Spoken daily briefing from email, calendar, health, news |
-| `deep-research` | Multi-hop research across indexed docs with citations |
-| `code-assistant` | Agent with code execution, file I/O, and shell access |
-| `scheduled-monitor` | Stateful agent on a schedule with memory |
-| `chat-simple` | Lightweight conversation, no tools |
+| `GITHUB_USER` | Default username for `github_repos` when the tool call does not provide one. |
+| `GITHUB_TOKEN` | Optional GitHub bearer token for higher API limits or private account access. Read from the environment; do not commit it. |
+| `OPENJARVIS_HOME` | Optional override for OpenFriday’s config, task, and user skill directory. |
 
-Example:
+The task list is stored in `tasks.json` under the configured OpenFriday data directory. GitHub requests use the GitHub API and need internet access.
 
-```bash
-jarvis init --preset morning-digest-mac --force
-jarvis connect gdrive          # one OAuth covers Gmail / Calendar / Tasks
-jarvis digest --fresh          # generate and play your first briefing
+## Try it
+
+One-shot local chat:
+
+```sh
+uv run friday ask --model qwen3:4b "Hello, introduce yourself briefly."
 ```
 
-Per-preset deep dives: [morning digest](https://open-jarvis.github.io/OpenJarvis/user-guide/morning-digest/) · [deep research](https://open-jarvis.github.io/OpenJarvis/user-guide/deep-research/) · [code assistant](https://open-jarvis.github.io/OpenJarvis/user-guide/code-assistant/) · [scheduled monitor](https://open-jarvis.github.io/OpenJarvis/user-guide/scheduled-monitor/) · [chat simple](https://open-jarvis.github.io/OpenJarvis/user-guide/chat-simple/) · or the full [quickstart guide](https://open-jarvis.github.io/OpenJarvis/getting-started/quickstart/).
+Add or inspect tasks through the orchestrator:
 
-### Skills
-
-Skills teach agents how to better use tools and improve their reasoning. Every skill is a tool — agents discover them from a catalog and invoke them on demand.
-
-```bash
-# Install skills from public sources
-jarvis skill install hermes:arxiv
-jarvis skill sync hermes --category research
-
-# Use skills with any agent
-jarvis ask "Use the code-explainer skill to explain this Python code: for i in range(5): print(i*2)"
-
-# Optimize skills from your trace history
-jarvis optimize skills --policy dspy
-
-# Benchmark the impact
-jarvis bench skills --max-samples 5 --seeds 42
+```sh
+uv run friday ask --agent orchestrator --tools task_tracker "Add a task to review the README due 2027-01-15."
+uv run friday ask --agent orchestrator --tools task_tracker "List my tasks."
 ```
 
-Import from [Hermes Agent](https://github.com/NousResearch/hermes-agent) (~150 skills), [OpenClaw](https://github.com/openclaw/skills) (~13,700 community skills), or any GitHub repo. Skills follow the [agentskills.io](https://agentskills.io/specification) open standard.
+**Not run end to end:** these commands need a complete local model response. The Ollama API works, but a `friday ask` inference did not return before I interrupted it.
 
-See the [Skills User Guide](https://open-jarvis.github.io/OpenJarvis/user-guide/skills/) and [Skills Tutorial](https://open-jarvis.github.io/OpenJarvis/tutorials/skills-workflow/) for details.
+Inspect a GitHub account and generate a standup:
 
-### Built-in Agents
-
-OpenJarvis ships with eight built-in agents across three execution modes (on-demand, scheduled, continuous):
-
-| Agent | Type | What it does |
-|-------|------|-------------|
-| `morning_digest` | Scheduled | Daily briefing from email, calendar, health, news — with TTS audio |
-| `deep_research` | On-demand | Multi-hop research with citations across web and local docs |
-| `monitor_operative` | Continuous | Long-horizon monitoring with memory, compression, and retrieval |
-| `orchestrator` | On-demand | Multi-turn reasoning with automatic tool selection |
-| `native_react` | On-demand | ReAct (Thought-Action-Observation) loop agent |
-| `operative` | Continuous | Persistent autonomous agent with state management |
-| `native_openhands` | On-demand | CodeAct — generates and executes Python code |
-| `simple` | On-demand | Single-turn chat, no tools |
-
-See the [User Guide](https://open-jarvis.github.io/OpenJarvis/user-guide/morning-digest/) and [Tutorials](https://open-jarvis.github.io/OpenJarvis/tutorials/) for detailed setup instructions.
-
-Full documentation — including Docker deployment, cloud engines, development setup, and tutorials — at **[open-jarvis.github.io/OpenJarvis](https://open-jarvis.github.io/OpenJarvis/)**.
-
-## Community
-
-- **GitHub:** [github.com/open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis)
-- **Discord:** [discord.gg/CMVBmDQ5Fj](https://discord.gg/CMVBmDQ5Fj)
-- **X / Twitter:** [@OpenJarvisAI](https://x.com/OpenJarvisAI)
-- **Docs:** [open-jarvis.github.io/OpenJarvis](https://open-jarvis.github.io/OpenJarvis/)
-
-## Contributing
-
-We welcome contributions! See the [Contributing Guide](CONTRIBUTING.md) for incentives, contribution types, and the PR process.
-
-Quick start for contributors:
-
-```bash
-git clone https://github.com/open-jarvis/OpenJarvis.git
-cd OpenJarvis
-uv sync --extra dev
-uv run pre-commit install
-uv run pytest tests/ -v
+```sh
+uv run friday ask --agent orchestrator --tools github_repos "Which of my repositories are stale?"
+uv run friday ask --agent dev_standup --tools task_tracker,github_repos "standup"
 ```
 
-Browse the [Roadmap](https://open-jarvis.github.io/OpenJarvis/development/roadmap/) for areas where help is needed. Comment **"take"** on any issue to get auto-assigned.
+**Not run:** local CLI inference did not complete, and the GitHub commands also need `GITHUB_USER` or a username and internet access. `ask` uses the configured default agent if `--agent` is omitted. Pass `--agent orchestrator` and `--tools ...` when you want tool use.
 
-## About
+The shortcut runs the same agent and speaks by default:
 
-OpenJarvis is part of [Intelligence Per Watt](https://www.intelligence-per-watt.ai/), a research initiative studying the intelligence efficiency of AI systems. The project is developed at [Hazy Research](https://hazyresearch.stanford.edu/) and the [Scaling Intelligence Lab](https://scalingintelligence.stanford.edu/) at [Stanford SAIL](https://ai.stanford.edu/).
-
-## Sponsors
-
-<p>
-  <a href="https://www.laude.org/">Laude Institute</a> &bull;
-  <a href="https://datascience.stanford.edu/marlowe">Stanford Marlowe</a> &bull;
-  <a href="https://cloud.google.com/">Google Cloud Platform</a> &bull;
-  <a href="https://lambda.ai/">Lambda Labs</a> &bull;
-  <a href="https://ollama.com/">Ollama</a> &bull;
-  <a href="https://research.ibm.com/">IBM Research</a> &bull;
-  <a href="https://hai.stanford.edu/">Stanford HAI</a>
-</p>
-
-## Citation
-```bibtex
-@misc{saadfalcon2026openjarvispersonalaipersonal,
-      title={OpenJarvis: Personal AI, On Personal Devices}, 
-      author={Jon Saad-Falcon and Avanika Narayan and Robby Manihani and Tanvir Bhathal and Herumb Shandilya and Hakki Orhun Akengin and Gabriel Bo and Andrew Park and Matthew Hart and Caia Costello and Chuan Li and Christopher Ré and Azalia Mirhoseini},
-      year={2026},
-      eprint={2605.17172},
-      archivePrefix={arXiv},
-      primaryClass={cs.LG},
-      url={https://arxiv.org/abs/2605.17172}, 
-}
+```sh
+uv run friday standup --no-speak
+uv run friday standup
 ```
 
-## License
+**Not run end to end:** both commands require local model inference; the first prints without speech and the second also needs a working TTS backend.
 
-[Apache 2.0](LICENSE)
+Register a weekday 09:00 standup using the existing scheduler. Replace `Asia/Karachi` with your IANA timezone if needed:
+
+```sh
+uv run friday scheduler create "Generate my developer standup" --type cron --value "0 9 * * 1-5" --agent dev_standup --tools task_tracker,github_repos --timezone Asia/Karachi
+uv run friday scheduler start
+```
+
+The scheduler command stays in the foreground; leave it running in a terminal or service. The creation command uses the scheduler database configured by OpenFriday. No new dependency was added.
+
+Install the example skills into your user skill directory, then list them:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.openjarvis\skills" | Out-Null; Copy-Item .\my_skills\*.toml "$HOME\.openjarvis\skills\"
+uv run friday skill list
+```
+
+**Not run with the real home directory:** copying these files changes the user's skill configuration. Skill discovery was checked in an isolated temporary home instead.
+
+On macOS or Linux, use `mkdir -p ~/.openjarvis/skills && cp my_skills/*.toml ~/.openjarvis/skills/` in place of the PowerShell copy command.
+
+Speak a one-shot answer or start hands-free listening:
+
+```sh
+uv run friday ask --model qwen3:4b --speak "Say hello."
+uv run friday listen --wake-word friday --agent orchestrator
+```
+
+**Not run end to end:** `ask` did not finish local inference; `listen` needs a microphone and configured STT/TTS backends, which were not available for a hardware check.
+
+Say “Friday, what time is it?” to ask a question. Say “Friday” alone to hear “Yes?” before the next request. Say “Friday, stop listening” or “Friday, goodbye” to exit. To try the GUI, install Node.js 22+, run `npm ci` in `frontend/`, then run `uv run friday gui` from the repository root.
+
+## More detail
+
+- [Architecture notes](docs/my-notes/ARCHITECTURE.md)
+- [Manual test checklist](docs/my-notes/MANUAL_TESTS.md)
+- [Three-minute demo script](docs/my-notes/DEMO_SCRIPT.md)
+- [Skills installation notes](my_skills/README.md)\n
