@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -55,7 +56,7 @@ class TestCLI:
     def test_help(self) -> None:
         result = CliRunner().invoke(cli, ["--help"])
         assert result.exit_code == 0
-        assert "OpenJarvis" in result.output
+        assert "OpenFriday" in result.output
 
     def test_version(self) -> None:
         result = CliRunner().invoke(cli, ["--version"])
@@ -65,6 +66,38 @@ class TestCLI:
     def test_ask_requires_query(self) -> None:
         result = CliRunner().invoke(cli, ["ask"])
         assert result.exit_code != 0
+
+    def test_ask_supports_speak_option(self) -> None:
+        result = CliRunner().invoke(cli, ["ask", "--help"])
+        assert result.exit_code == 0
+        assert "--speak" in result.output
+
+    def test_friday_tool_list_includes_new_tools(self) -> None:
+        from openjarvis.core.registry import ToolRegistry
+        from openjarvis.tools.github_repos import GitHubReposTool
+        from openjarvis.tools.task_tracker import TaskTrackerTool
+
+        ToolRegistry.register_value("github_repos", GitHubReposTool)
+        ToolRegistry.register_value("task_tracker", TaskTrackerTool)
+        result = CliRunner().invoke(cli, ["tool", "list"])
+        assert result.exit_code == 0
+        assert "github_repos" in result.output
+        assert "task_tracker" in result.output
+
+    def test_friday_skill_list_shows_copied_user_skills(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        skill_dir = tmp_path / "skills"
+        skill_dir.mkdir()
+        source_dir = Path(__file__).resolve().parents[2] / "my_skills"
+        for name in ("repo-health-check.toml", "task-triage.toml"):
+            shutil.copy(source_dir / name, skill_dir / name)
+        monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
+
+        result = CliRunner().invoke(cli, ["skill", "list"])
+        assert result.exit_code == 0
+        assert "repo-health-check" in result.output
+        assert "task-triage" in result.output
 
     def test_serve_needs_engine(self) -> None:
         """Serve requires a running engine; exits with error when none available."""
@@ -199,6 +232,32 @@ class TestCLI:
         assert config_path.read_text(encoding="utf-8") != original
         assert "lightweight conversational AI" in config_path.read_text(
             encoding="utf-8"
+        )
+
+    def test_friday_preset_writes_loadable_local_first_config(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from openjarvis.core.config import load_config
+
+        monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path / "home"))
+        config_dir = tmp_path / ".openjarvis"
+        config_path = config_dir / "config.toml"
+        with (
+            mock.patch("openjarvis.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
+            mock.patch("openjarvis.cli.init_cmd.DEFAULT_CONFIG_PATH", config_path),
+        ):
+            result = CliRunner().invoke(
+                cli,
+                ["init", "--preset", "friday", "--force", "--no-analytics"],
+            )
+
+        assert result.exit_code == 0, result.output
+        config = load_config(config_path)
+        assert config.engine.default == "ollama"
+        assert config.intelligence.default_model == "qwen3:4b"
+        assert config.agent.default_agent == "orchestrator"
+        assert {"github_repos", "task_tracker", "think", "calculator"}.issubset(
+            {tool.strip() for tool in config.tools.enabled.split(",")}
         )
 
 

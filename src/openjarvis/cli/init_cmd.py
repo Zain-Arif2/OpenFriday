@@ -94,7 +94,7 @@ def _next_steps_text(engine: str, model: str = "") -> str:
             "     pip install vllm\n"
             "     vllm serve Qwen/Qwen3-4B\n"
             "\n"
-            "  2. In your OpenJarvis environment, try it out:\n"
+            "  2. In your OpenFriday environment, try it out:\n"
             '     jarvis ask "Hello"\n'
             "\n"
             "  Run `jarvis doctor` to verify your setup."
@@ -283,6 +283,7 @@ def _do_download(engine: str, model: str, spec, console: Console) -> None:
             "code-assistant",
             "scheduled-monitor",
             "chat-simple",
+            "friday",
         ],
         case_sensitive=False,
     ),

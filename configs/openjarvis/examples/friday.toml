@@ -1,0 +1,15 @@
+# OpenFriday: local-first assistant starter configuration.
+# Copy to ~/.openjarvis/config.toml with `friday init --preset friday`.
+
+[engine]
+default = "ollama"
+
+[intelligence]
+default_model = "qwen3:4b"
+
+[agent]
+default_agent = "orchestrator"
+max_turns = 10
+
+[tools]
+enabled = ["calculator", "think", "github_repos", "task_tracker"]

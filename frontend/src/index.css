@@ -23,10 +23,10 @@
     --color-text-tertiary: #a1a1aa;
     --color-text-inverse: #fafafa;
 
-    --color-accent: #0891b2;
-    --color-accent-hover: #0e7490;
-    --color-accent-subtle: rgba(8, 145, 178, 0.08);
-    --color-accent-glow: rgba(8, 145, 178, 0.25);
+    --color-accent: #F59E0B;
+    --color-accent-hover: #D97706;
+    --color-accent-subtle: rgba(245, 158, 11, 0.08);
+    --color-accent-glow: rgba(245, 158, 11, 0.25);
 
     --color-accent-amber: #f59e0b;
     --color-accent-amber-hover: #d97706;
@@ -44,7 +44,7 @@
     --color-input-bg: #ffffff;
     --color-input-border: #d4d4d8;
 
-    --color-user-bubble: #0891b2;
+    --color-user-bubble: #F59E0B;
     --color-user-bubble-text: #ffffff;
     --color-on-accent: #ffffff;
     --color-disabled-bg: #e4e4e7;
@@ -82,10 +82,10 @@
     --color-text-tertiary: #5c5c63;
     --color-text-inverse: #0a0a0b;
 
-    --color-accent: #22d3ee;
-    --color-accent-hover: #67e8f9;
-    --color-accent-subtle: rgba(34, 211, 238, 0.1);
-    --color-accent-glow: rgba(34, 211, 238, 0.3);
+    --color-accent: #F59E0B;
+    --color-accent-hover: #FBBF24;
+    --color-accent-subtle: rgba(245, 158, 11, 0.1);
+    --color-accent-glow: rgba(245, 158, 11, 0.3);
 
     --color-accent-amber: #f5a524;
     --color-accent-amber-hover: #fbbf24;
@@ -103,8 +103,8 @@
     --color-input-bg: #0c121a;
     --color-input-border: rgba(79, 209, 255, 0.12);
 
-    --color-user-bubble: rgba(79, 209, 255, 0.14);
-    --color-user-bubble-text: #e6f1ff;
+    --color-user-bubble: #F59E0B;
+    --color-user-bubble-text: #0a0a0b;
     --color-on-accent: #070b11;
     --color-disabled-bg: #121a24;
 
@@ -130,10 +130,10 @@
       --color-text-tertiary: #5c5c63;
       --color-text-inverse: #0a0a0b;
 
-      --color-accent: #22d3ee;
-      --color-accent-hover: #67e8f9;
-      --color-accent-subtle: rgba(34, 211, 238, 0.1);
-      --color-accent-glow: rgba(34, 211, 238, 0.3);
+      --color-accent: #F59E0B;
+      --color-accent-hover: #FBBF24;
+      --color-accent-subtle: rgba(245, 158, 11, 0.1);
+      --color-accent-glow: rgba(245, 158, 11, 0.3);
 
       --color-accent-amber: #f5a524;
       --color-accent-amber-hover: #fbbf24;
@@ -151,8 +151,8 @@
       --color-input-bg: #0c121a;
       --color-input-border: rgba(79, 209, 255, 0.12);
 
-      --color-user-bubble: rgba(79, 209, 255, 0.14);
-      --color-user-bubble-text: #e6f1ff;
+      --color-user-bubble: #F59E0B;
+      --color-user-bubble-text: #0a0a0b;
       --color-on-accent: #070b11;
       --color-disabled-bg: #121a24;
 

@@ -44,9 +44,9 @@ class ConfigurationError(RuntimeError):
 def _find_source_root() -> Path | None:
     """Walk upward from this module to find the OpenJarvis source root.
 
-    Returns the directory containing the OpenJarvis ``pyproject.toml`` (the one
-    whose ``name = "openjarvis"``), or ``None`` when running from an installed
-    wheel rather than a source checkout.
+    Returns the directory containing the OpenJarvis or OpenFriday project
+    ``pyproject.toml``, or ``None`` when running from an installed wheel rather
+    than a source checkout.
     """
     here = Path(__file__).resolve()
     for candidate in (here, *here.parents):
@@ -56,7 +56,11 @@ def _find_source_root() -> Path | None:
                 content = py.read_text(encoding="utf-8")
             except OSError:
                 continue
-            if 'name = "openjarvis"' in content.lower():
+            project_name = content.lower()
+            if (
+                'name = "openjarvis"' in project_name
+                or 'name = "openfriday"' in project_name
+            ):
                 return candidate
     return None
 
