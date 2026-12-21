@@ -52,12 +52,18 @@ def scheduler() -> None:
 )
 @click.option("--agent", default="simple", help="Agent to use for execution.")
 @click.option("--tools", default="", help="Comma-separated tool names.")
+@click.option(
+    "--timezone",
+    default="",
+    help="IANA timezone for cron schedules (for example, Asia/Karachi).",
+)
 def scheduler_create(
     prompt: str,
     schedule_type: str,
     schedule_value: str,
     agent: str,
     tools: str,
+    timezone: str,
 ) -> None:
     """Create a new scheduled task."""
     console = Console()
@@ -70,6 +76,7 @@ def scheduler_create(
             schedule_value=schedule_value,
             agent=agent,
             tools=tools,
+            **({"metadata": {"timezone": timezone}} if timezone else {}),
         )
         console.print(f"[green]Created task {task.id}[/green]")
         console.print(f"  Type: {task.schedule_type}")
@@ -231,7 +238,7 @@ def scheduler_run_task(agent_name: str, dry_run: bool) -> None:
 
     Finds the first active scheduled task whose agent matches AGENT_NAME
     and runs it right now — useful for testing and for launchd invocation
-    when OpenJarvis is not running as a persistent daemon.
+    when OpenFriday is not running as a persistent daemon.
 
     Example (launchd plist ProgramArguments):
         jarvis scheduler run-task proactive

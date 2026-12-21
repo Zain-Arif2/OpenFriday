@@ -130,6 +130,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli.self_update_cmd import self_update
     from openjarvis.cli.serve import serve
     from openjarvis.cli.skill_cmd import skill
+    from openjarvis.cli.standup_cmd import standup
     from openjarvis.cli.telemetry_cmd import telemetry
     from openjarvis.cli.tool_cmd import tool
     from openjarvis.cli.vault_cmd import vault
@@ -149,6 +150,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     cli.add_command(channel, "channel")
     cli.add_command(channels, "channels")
     cli.add_command(scheduler, "scheduler")
+    cli.add_command(standup, "standup")
     cli.add_command(doctor, "doctor")
     cli.add_command(agent, "agents")
     cli.add_command(workflow, "workflow")
