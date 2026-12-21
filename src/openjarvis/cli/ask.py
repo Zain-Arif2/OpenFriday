@@ -37,7 +37,7 @@ from openjarvis.telemetry.store import TelemetryStore
 logger = logging.getLogger(__name__)
 
 # Engines that run inference on this machine. Used by the image privacy guard
-# below: a screenshot is sensitive and OpenJarvis is local-first, so sending
+# below: a screenshot is sensitive and OpenFriday is local-first, so sending
 # one to a non-local engine warrants a warning first. Module-level so it can be
 # asserted against directly -- an engine missing from here produces a false
 # "your image is leaving this machine" warning.
@@ -742,6 +742,12 @@ def _print_profile(
     help="Max tokens to generate (default: from config).",
 )
 @click.option("--json", "output_json", is_flag=True, help="Output raw JSON result.")
+@click.option(
+    "--speak",
+    "speak_output",
+    is_flag=True,
+    help="Read the response aloud using the configured text-to-speech backend.",
+)
 @click.option("--no-stream", is_flag=True, help="Disable streaming (sync mode).")
 @click.option(
     "--no-context",
@@ -838,6 +844,7 @@ def ask(
     temperature: float,
     max_tokens: int,
     output_json: bool,
+    speak_output: bool,
     no_stream: bool,
     no_context: bool,
     yes: bool,
@@ -1171,6 +1178,10 @@ def ask(
             )
         else:
             click.echo(result.content)
+            if speak_output:
+                from openjarvis.cli._voice_chat import VoiceSession, speak
+
+                speak(result.content, console, VoiceSession())
 
         if enable_profile:
             _print_profile(
@@ -1257,7 +1268,12 @@ def ask(
     if output_json:
         click.echo(json_mod.dumps(result, indent=2))
     else:
-        click.echo(result.get("content", ""))
+        response_text = result.get("content", "")
+        click.echo(response_text)
+        if speak_output:
+            from openjarvis.cli._voice_chat import VoiceSession, speak
+
+            speak(response_text, console, VoiceSession())
 
     if enable_profile:
         _print_profile(
