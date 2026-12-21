@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 _BUILTIN_TOOL_MODULES = (
     "calculator",
     "think",
+    "github_repos",
+    "task_tracker",
     "retrieval",
     "llm_tool",
     "file_read",

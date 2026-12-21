@@ -1,0 +1,15 @@
+[skill]
+name = "task-triage"
+description = "Review open tasks and suggest the three most important tasks for today."
+version = "0.1.0"
+author = "OpenFriday"
+
+[[skill.steps]]
+tool_name = "task_tracker"
+arguments_template = '{"action": "list"}'
+output_key = "open_tasks"
+
+[[skill.steps]]
+tool_name = "think"
+arguments_template = '{"thought": "Using only these open tasks, propose the top 3 tasks for today in priority order and briefly explain why: {open_tasks}"}'
+output_key = "today_top_three"

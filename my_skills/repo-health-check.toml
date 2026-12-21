@@ -1,0 +1,15 @@
+[skill]
+name = "repo-health-check"
+description = "Review recently pushed repositories and identify the three needing attention."
+version = "0.1.0"
+author = "OpenFriday"
+
+[[skill.steps]]
+tool_name = "github_repos"
+arguments_template = '{"limit": 10}'
+output_key = "repo_report"
+
+[[skill.steps]]
+tool_name = "think"
+arguments_template = '{"thought": "From this repository report, name the 3 repositories needing attention and give one practical next action for each: {repo_report}"}'
+output_key = "attention_plan"
