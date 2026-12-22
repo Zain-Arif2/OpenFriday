@@ -27,6 +27,35 @@ def test_standup_no_speak_prints_agent_briefing() -> None:
     )
 
 
+def test_standup_passes_engine_and_model_overrides() -> None:
+    assistant = Mock()
+    assistant.ask.return_value = "Cloud standup."
+    jarvis = Mock()
+    jarvis.__enter__ = Mock(return_value=assistant)
+    jarvis.__exit__ = Mock(return_value=False)
+
+    with patch("openjarvis.sdk.Jarvis", return_value=jarvis) as jarvis_class:
+        result = CliRunner().invoke(
+            cli,
+            [
+                "standup",
+                "--no-speak",
+                "--engine",
+                "cloud",
+                "--model",
+                "openrouter/google/gemma-4-26b-a4b-it:free",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    jarvis_class.assert_called_once_with(
+        engine_key="cloud", model="openrouter/google/gemma-4-26b-a4b-it:free"
+    )
+    assistant.ask.assert_called_once_with(
+        "standup", agent="dev_standup", tools=["task_tracker", "github_repos"]
+    )
+
+
 def test_standup_speaks_by_default() -> None:
     assistant = Mock()
     assistant.ask.return_value = "A short standup."

@@ -12,14 +12,21 @@ from openjarvis.cli._banner import print_cli_banner
 @click.option(
     "--no-speak", is_flag=True, help="Print the briefing without speech output."
 )
-def standup(no_speak: bool) -> None:
+@click.option("--engine", default=None, help="Inference engine backend to use.")
+@click.option("--model", default=None, help="Model to use for the briefing.")
+def standup(no_speak: bool, engine: str | None, model: str | None) -> None:
     """Run the dev_standup agent with task and GitHub tools."""
     print_cli_banner()
     console = Console()
     try:
         from openjarvis.sdk import Jarvis
 
-        with Jarvis() as assistant:
+        options = {}
+        if engine is not None:
+            options["engine_key"] = engine
+        if model is not None:
+            options["model"] = model
+        with Jarvis(**options) as assistant:
             briefing = assistant.ask(
                 "standup",
                 agent="dev_standup",
