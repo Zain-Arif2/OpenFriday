@@ -472,8 +472,19 @@ def serve(
                 # in by explicitly naming and forwarding the kwarg.
                 import inspect as _inspect
 
+                # Keep GUI tool-enabled turns on the orchestrator, with a
+                # compact OpenFriday identity prompt instead of stale persona
+                # text inherited from an existing user config.
+                if agent_key == "orchestrator":
+                    agent_kwargs["system_prompt"] = (
+                        "You are Friday, the assistant of OpenFriday. Be concise, "
+                        "accurate, and use enabled tools when they help. Do not "
+                        "claim to run locally when using a cloud model."
+                    )
+
                 if (
-                    "prompt_builder"
+                    agent_key != "orchestrator"
+                    and "prompt_builder"
                     in _inspect.signature(agent_cls.__init__).parameters
                 ):
                     from openjarvis.prompt.builder import SystemPromptBuilder

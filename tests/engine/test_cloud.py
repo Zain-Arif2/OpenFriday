@@ -899,6 +899,52 @@ def test_openrouter_unsupported_temperature_retry_stops_after_one_retry() -> Non
     assert "temperature" not in client.chat.completions.create.call_args_list[1].kwargs
 
 
+def test_openrouter_reasoning_retry_removes_option_once_and_stops() -> None:
+    from openjarvis.engine.cloud import _chat_completion_with_temperature_retry
+
+    body = {"error": {"message": "Unsupported reasoning parameter", "code": 400}}
+    response = httpx.Response(
+        400,
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+        json=body,
+    )
+    error = openai.BadRequestError("HTTP 400", response=response, body=body)
+    client = mock.MagicMock()
+    client.chat.completions.create.side_effect = [error, error]
+    kwargs = {
+        "model": "deepseek/deepseek-r1-0528",
+        "reasoning": {"effort": "none"},
+    }
+
+    with pytest.raises(openai.BadRequestError):
+        _chat_completion_with_temperature_retry(client, kwargs)
+
+    assert client.chat.completions.create.call_count == 2
+    assert "reasoning" in client.chat.completions.create.call_args_list[0].kwargs
+    assert "reasoning" not in client.chat.completions.create.call_args_list[1].kwargs
+
+
+@pytest.mark.parametrize(
+    ("model", "mode", "expected"),
+    [
+        ("openrouter/deepseek/deepseek-r1-0528", "off", {"effort": "none"}),
+        ("openrouter/deepseek/deepseek-r1-0528", "low", {"effort": "low"}),
+        ("openrouter/auto", "low", None),
+        ("openrouter/anthropic/claude-sonnet-4.5", "low", None),
+    ],
+)
+def test_openrouter_reasoning_control_is_limited_to_known_r1_models(
+    monkeypatch, model, mode, expected
+):
+    from openjarvis.engine.cloud import _openrouter_reasoning_kwargs
+
+    monkeypatch.setenv("FRIDAY_CLOUD_REASONING", mode)
+
+    result = _openrouter_reasoning_kwargs(model)
+
+    assert result == ({"reasoning": expected} if expected else {})
+
+
 class TestOpenAICompatGatewayToolCallShape:
     """#1088: OpenRouter and Atlas Cloud returned tool_calls in the nested
     OpenAI wire shape (``{"function": {"name": ...}}``) while every other

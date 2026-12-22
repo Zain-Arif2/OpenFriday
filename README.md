@@ -50,6 +50,12 @@ The task list is stored in `tasks.json` under the configured OpenFriday data dir
 
 OpenFriday can use OpenRouter for one request or as the configured engine. Set `OPENROUTER_API_KEY` in the process environment before starting Friday; keep the key out of source files and commits. The free model below supports tool calls and may be rate-limited. In OpenFriday, prefix the OpenRouter model ID with `openrouter/`.
 
+The web model picker uses the local server model by default. Set the
+`FRIDAY_CLOUD_MODEL` environment variable to the exact cloud model ID to make
+that model the first choice in the GUI. `FRIDAY_CLOUD_REASONING` accepts
+`off` or `low`; it applies only to supported OpenRouter reasoning models and
+falls back once if the provider rejects the reasoning option.
+
 ```powershell
 $cloudModel = "openrouter/google/gemma-4-26b-a4b-it:free"
 uv run friday ask --engine cloud --model $cloudModel "hello in one line"

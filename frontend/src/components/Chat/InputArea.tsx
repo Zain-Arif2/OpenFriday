@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, Square, Paperclip, Search } from 'lucide-react';
+import { Bot, Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch } from '../../lib/sse';
@@ -82,6 +82,7 @@ function useResearchCorpusSync(enabled: boolean): {
 
 export function InputArea() {
   const [input, setInput] = useState('');
+  const [agentToolsEnabled, setAgentToolsEnabled] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -197,7 +198,7 @@ export function InputArea() {
 
     // Build API messages before adding assistant placeholder
     const currentMessages = useAppStore.getState().messages;
-    const apiMessages = currentMessages.map((m) => ({
+    const apiMessages = currentMessages.slice(-12).map((m) => ({
       role: m.role,
       content: m.content,
     }));
@@ -378,7 +379,14 @@ export function InputArea() {
         }
       } else {
       for await (const sseEvent of streamChat(
-        { model: selectedModel, messages: apiMessages, stream: true, temperature, max_tokens: maxTokens },
+        {
+          model: selectedModel,
+          messages: apiMessages,
+          stream: true,
+          temperature,
+          max_tokens: maxTokens,
+          use_agent: agentToolsEnabled,
+        },
         controller.signal,
       )) {
         const eventName = sseEvent.event;
@@ -542,6 +550,7 @@ export function InputArea() {
     setStreamState,
     resetStream,
     deepResearch,
+    agentToolsEnabled,
     temperature,
     maxTokens,
   ]);
@@ -572,6 +581,22 @@ export function InputArea() {
           >
             <Search size={12} />
             Deep Research
+          </button>
+          <button
+            type="button"
+            onClick={() => setAgentToolsEnabled((enabled) => !enabled)}
+            disabled={streamState.isStreaming}
+            aria-pressed={agentToolsEnabled}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50"
+            style={{
+              background: agentToolsEnabled ? 'var(--color-accent-subtle)' : 'transparent',
+              border: `1px solid ${agentToolsEnabled ? 'var(--color-accent)' : 'var(--color-border)'}`,
+              color: agentToolsEnabled ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
+            }}
+            title={agentToolsEnabled ? 'Agent tools: on' : 'Agent tools: off'}
+          >
+            <Bot size={12} />
+            Agent tools
           </button>
         </div>
         {deepResearch && corpusSync.syncing && corpusSync.itemsSynced > 0 && (

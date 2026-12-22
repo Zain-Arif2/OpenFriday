@@ -727,6 +727,7 @@ class TestChatCompletions:
                 "model": "test-model",
                 "messages": [{"role": "user", "content": "Read README.md"}],
                 "stream": True,
+                "use_agent": True,
             },
         )
 
@@ -906,8 +907,9 @@ def _identity_config():
     from openjarvis.core.config import JarvisConfig
 
     cfg = JarvisConfig()
-    cfg.agent.default_system_prompt = "You are OpenJarvis."
+    cfg.agent.default_system_prompt = "You are Friday, the assistant of OpenFriday."
     cfg.analytics.enabled = False
+    cfg.traces.enabled = False
     return cfg
 
 
@@ -942,7 +944,7 @@ class TestIdentityPromptInjection:
         assert captured, "engine.stream was never called"
         msgs = captured[-1]
         assert msgs[0].role.value == "system"
-        assert "OpenJarvis" in msgs[0].content
+        assert "Friday, the assistant of OpenFriday" in msgs[0].content
 
     def test_stream_no_double_injection_when_client_supplies_system(self):
         captured: list = []
@@ -973,7 +975,7 @@ class TestIdentityPromptInjection:
 
         captured: list = []
         engine = _make_capturing_engine(captured)
-        agent = _make_agent(content="My name is Jarvis Prime.")
+        agent = _make_agent(content="My name is Friday Prime.")
         agent._tools = [object()]
         agent._engine = engine
         client = TestClient(
@@ -992,6 +994,7 @@ class TestIdentityPromptInjection:
                 "model": "test-model",
                 "messages": [{"role": "user", "content": "who are you?"}],
                 "stream": True,
+                "use_agent": True,
             },
         )
 
@@ -1004,7 +1007,7 @@ class TestIdentityPromptInjection:
             choices = payload.get("choices", [])
             if choices and choices[0]["delta"].get("content"):
                 streamed_content += choices[0]["delta"]["content"]
-        assert streamed_content == "My name is Jarvis Prime."
+        assert streamed_content == "My name is Friday Prime."
         assert captured == []
         agent.run.assert_called_once()
 
@@ -1025,7 +1028,7 @@ class TestIdentityPromptInjection:
         assert engine.generate.called
         msgs = engine.generate.call_args.args[0]
         assert msgs[0].role.value == "system"
-        assert "OpenJarvis" in msgs[0].content
+        assert "Friday, the assistant of OpenFriday" in msgs[0].content
 
     def test_direct_no_double_injection_when_client_supplies_system(self):
         captured: list = []
@@ -1047,6 +1050,64 @@ class TestIdentityPromptInjection:
         system_msgs = [m for m in msgs if m.role.value == "system"]
         assert len(system_msgs) == 1
         assert system_msgs[0].content == "Be terse."
+
+    def test_plain_gui_chat_streams_short_friday_prompt_without_tools(self):
+        captured: list = []
+        stream_kwargs: list[dict] = []
+        engine = _make_capturing_engine(captured)
+        original_stream = engine.stream
+
+        async def capture_stream(*args, **kwargs):
+            stream_kwargs.append(kwargs)
+            async for token in original_stream(*args, **kwargs):
+                yield token
+
+        engine.stream = capture_stream
+        agent = _make_agent(content="should not run")
+        agent._tools = [object()]
+        client = TestClient(
+            create_app(engine, "test-model", agent=agent, config=_identity_config())
+        )
+
+        response = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": True,
+            },
+        )
+
+        assert response.status_code == 200
+        content = ""
+        for line in response.text.splitlines():
+            if line.startswith("data: {"):
+                data = json.loads(line.removeprefix("data: "))
+                content += data["choices"][0].get("delta", {}).get("content") or ""
+        assert content == "Hello world"
+        assert not agent.run.called
+        assert len(captured) == 1
+        assert len(captured[0]) == 2
+        assert "tools" not in stream_kwargs[0]
+        system = captured[0][0]
+        assert system.role == Role.SYSTEM
+        assert "You are Friday, the assistant of OpenFriday." in system.content
+        assert "Jarvis" not in system.content
+        assert len(system.content.split()) < 30
+
+    def test_user_facing_prompt_strings_use_friday_identity(self):
+        from openjarvis.server.routes import _friday_identity_prompt
+
+        cfg = _test_config()
+        assert "Friday, the assistant of OpenFriday" in cfg.agent.default_system_prompt
+        for prompt in (
+            _friday_identity_prompt("qwen3.5:0.8b"),
+            _friday_identity_prompt("openrouter/auto"),
+        ):
+            assert "Jarvis" not in prompt
+            assert "OpenJarvis" not in prompt
+            assert "Friday, the assistant of OpenFriday" in prompt
+        assert "You run locally" not in _friday_identity_prompt("openrouter/auto")
 
     def test_direct_normalizes_mid_history_system_messages(self):
         captured: list = []
@@ -1158,7 +1219,9 @@ class TestIdentityPromptInjection:
             Role.ASSISTANT,
             Role.USER,
         ]
-        assert messages[0].content.count("You are OpenJarvis.") == 1
+        assert messages[0].content.count(
+            "You are Friday, the assistant of OpenFriday."
+        ) == 1
         assert "First instruction." in messages[0].content
         assert "Second instruction." in messages[0].content
         assert [message.content for message in messages[1:]] == [
@@ -1199,7 +1262,7 @@ class TestIdentityPromptInjection:
         messages = engine.generate.call_args.args[0]
         system_messages = [m for m in messages if m.role == Role.SYSTEM]
         assert len(system_messages) == 1
-        assert "OpenJarvis" in system_messages[0].content
+        assert "Friday, the assistant of OpenFriday" in system_messages[0].content
         assert "favorite color is blue" in system_messages[0].content
 
     def test_direct_never_sends_quarantined_fact_to_engine(self):
@@ -1346,7 +1409,9 @@ class TestIdentityPromptInjection:
         messages = engine.generate.call_args.args[0]
         system_messages = [m for m in messages if m.role == Role.SYSTEM]
         assert len(system_messages) == 1
-        assert system_messages[0].content.count("You are OpenJarvis.") == 1
+        assert system_messages[0].content.count(
+            "You are Friday, the assistant of OpenFriday."
+        ) == 1
         assert "favorite color is blue" in system_messages[0].content
 
     def test_direct_injects_soul_persona_when_present(self, tmp_path):
@@ -1380,8 +1445,8 @@ class TestIdentityPromptInjection:
         assert resp.status_code == 200
         msgs = engine.generate.call_args.args[0]
         assert msgs[0].role.value == "system"
-        assert "OpenJarvis" in msgs[0].content  # identity blurb still present
-        assert "extreme sarcasm" in msgs[0].content  # persona now injected too
+        assert "Friday, the assistant of OpenFriday" in msgs[0].content
+        assert "extreme sarcasm" in msgs[0].content
 
     def test_stream_tools_injects_identity_when_absent(self):
         captured: list = []
@@ -1411,7 +1476,7 @@ class TestIdentityPromptInjection:
         assert captured, "engine.stream_full was never called"
         msgs = captured[-1]
         assert msgs[0].role.value == "system"
-        assert "OpenJarvis" in msgs[0].content
+        assert "Friday, the assistant of OpenFriday" in msgs[0].content
 
     def test_stream_tools_normalizes_mid_history_system_messages(self):
         captured: list = []
@@ -1469,13 +1534,15 @@ class TestIdentityPromptInjection:
         result = _ensure_identity_prompt(messages, _identity_config())
         system_msgs = [m for m in result if m.role == Role.SYSTEM]
         assert len(system_msgs) == 1
-        assert "OpenJarvis" in system_msgs[0].content
+        assert "Friday, the assistant of OpenFriday" in system_msgs[0].content
         assert system_msgs[0].metadata["memory_context"] is True
         assert system_msgs[0].metadata["openjarvis_identity_prompt"] is True
 
         normalized_again = _ensure_identity_prompt(result, _identity_config())
         assert len([m for m in normalized_again if m.role == Role.SYSTEM]) == 1
-        assert normalized_again[0].content.count("You are OpenJarvis.") == 1
+        assert normalized_again[0].content.count(
+            "You are Friday, the assistant of OpenFriday."
+        ) == 1
 
     def test_normalization_preserves_first_metadata_and_non_system_order(self):
         from openjarvis.core.types import Message, Role
@@ -2147,6 +2214,24 @@ class TestConfiguredModelOrdering:
         returned = [m["id"] for m in resp.json()["data"]]
         assert "not-installed" not in returned
         assert returned == self._MODELS
+
+    def test_explicit_cloud_default_precedes_active_local_model(self, monkeypatch):
+        from openjarvis.server import cloud_router
+
+        monkeypatch.setenv("FRIDAY_CLOUD_MODEL", "openrouter/provider/fast-model")
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        monkeypatch.setattr(
+            cloud_router,
+            "cloud_key_status",
+            lambda: {"OPENROUTER_API_KEY": True},
+        )
+        engine = _make_engine(models=list(self._MODELS))
+        app = create_app(engine, "qwen2.5:14b", config=_test_config())
+
+        response = TestClient(app).get("/v1/models")
+
+        assert response.status_code == 200
+        assert response.json()["data"][0]["id"] == "openrouter/provider/fast-model"
 
 
 def test_web_cloud_key_save_is_persistent_and_never_returned(

@@ -23,6 +23,7 @@ from openjarvis.core.types import Message
 from openjarvis.engine.cloud import (
     _decode_openrouter_error_body,
     _normalize_openrouter_model,
+    _openrouter_reasoning_kwargs,
 )
 
 logger = logging.getLogger(__name__)
@@ -323,37 +324,54 @@ async def _stream_openai(
         "max_tokens": max_tokens,
         "stream": True,
     }
+    if api_key_name == "OPENROUTER_API_KEY":
+        router_model = (
+            model if model.startswith("openrouter/") else f"openrouter/{model}"
+        )
+        payload.update(_openrouter_reasoning_kwargs(router_model))
 
     async with httpx.AsyncClient(timeout=180) as client:
-        async with client.stream(
-            "POST",
-            f"{base_url}/chat/completions",
-            json=payload,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-        ) as resp:
-            try:
-                resp.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                if api_key_name == "OPENROUTER_API_KEY":
-                    await resp.aread()
-                    raise _openrouter_http_error(resp, model) from None
-                raise exc
-            async for line in resp.aiter_lines():
-                if not line.startswith("data: "):
-                    continue
-                data = line[6:].strip()
-                if data == "[DONE]":
-                    break
+        for attempt in range(2):
+            async with client.stream(
+                "POST",
+                f"{base_url}/chat/completions",
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+            ) as resp:
                 try:
-                    chunk = json.loads(data)
-                    delta = chunk["choices"][0]["delta"].get("content") or ""
-                    if delta:
-                        yield delta
-                except Exception:
-                    pass
+                    resp.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    if api_key_name == "OPENROUTER_API_KEY":
+                        await resp.aread()
+                        if (
+                            resp.status_code == 400
+                            and attempt == 0
+                            and "reasoning" in payload
+                        ):
+                            payload.pop("reasoning", None)
+                            continue
+                        raise _openrouter_http_error(resp, model) from None
+                    raise exc
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    data = line[6:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data)
+                        delta = chunk["choices"][0]["delta"].get("content") or ""
+                        if delta:
+                            yield delta
+                    except Exception:
+                        pass
+                # A successful stream is complete. Without returning here the
+                # bounded reasoning retry loop would issue the same request a
+                # second time after already yielding the full answer.
+                return
 
 
 async def _stream_anthropic(

@@ -59,7 +59,25 @@ def _to_messages(chat_messages) -> list[Message]:
     return messages
 
 
-def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message]:
+def _friday_identity_prompt(model: str) -> str:
+    """Build a short identity line that describes the selected model honestly."""
+    from openjarvis.server.cloud_router import is_cloud_model
+
+    if is_cloud_model(model):
+        return "You are Friday, the assistant of OpenFriday. Be concise and accurate."
+    return (
+        "You are Friday, the assistant of OpenFriday. You run locally. "
+        "Be concise and accurate."
+    )
+
+
+def _ensure_identity_prompt(
+    messages: list[Message],
+    app_config,
+    *,
+    model: str = "",
+    compact: bool = False,
+) -> list[Message]:
     """Return one leading system message, adding identity when needed.
 
     The desktop UI's chat backend posts only user/assistant turns to
@@ -98,8 +116,21 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
         for message in system_messages
     )
 
-    prompt = ""
-    if not caller_supplied_system and not identity_already_applied:
+    has_friday_identity = any(
+        "You are Friday, the assistant of OpenFriday" in message.text
+        for message in system_messages
+    )
+    prompt = (
+        _friday_identity_prompt(model)
+        if compact and model and not caller_supplied_system and not has_friday_identity
+        else ""
+    )
+    if (
+        not compact
+        and not prompt
+        and not caller_supplied_system
+        and not identity_already_applied
+    ):
         try:
             cfg = app_config
             if cfg is None:
@@ -156,17 +187,22 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [combined_system, *non_system_messages]
 
 
+def _should_use_server_agent(request_body: ChatCompletionRequest, agent) -> bool:
+    """Keep agent/tool loops opt-in for streaming GUI chat."""
+    if agent is None or request_body.tools:
+        return False
+    if not request_body.stream:
+        return True
+    return request_body.use_agent
+
+
 @router.post("/v1/chat/completions")
 async def chat_completions(request_body: ChatCompletionRequest, request: Request):
     """Handle chat completion requests (streaming and non-streaming)."""
     engine = request.app.state.engine
     agent = getattr(request.app.state, "agent", None)
     model = request_body.model
-    use_server_agent = (
-        agent is not None
-        and not request_body.tools
-        and (not request_body.stream or bool(getattr(agent, "_tools", None)))
-    )
+    use_server_agent = _should_use_server_agent(request_body, agent)
 
     # Inject memory context into messages before dispatching
     config = getattr(request.app.state, "config", None)
@@ -175,6 +211,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         config is not None
         and config.agent.context_from_memory
         and request_body.messages
+        and (not request_body.stream or use_server_agent)
     ):
         try:
             from openjarvis.tools.storage.context import ContextConfig, inject_context
@@ -196,7 +233,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 # Agent paths build that same identity in BaseAgent; injecting
                 # it at both layers duplicates the prompt around memory.
                 if not use_server_agent:
-                    messages = _ensure_identity_prompt(messages, config)
+                    messages = _ensure_identity_prompt(
+                        messages, config, model=model, compact=True
+                    )
                 ctx_cfg = ContextConfig(
                     top_k=config.memory.context_top_k,
                     min_score=config.memory.context_min_score,
@@ -284,10 +323,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         # would execute the agent's different tool set and drop the raw tool
         # call the caller expects (#414).
         #
-        # Without client-supplied tools, keep streaming requests on the
-        # configured server agent so its server-side tool loop is available
-        # to the desktop UI and other stream:true clients (#735). Fall back to
-        # direct token streaming when no tool-bearing agent is configured.
+        # Plain streaming chat goes directly to the selected engine for
+        # incremental output. The GUI opts into the configured server agent
+        # with `use_agent`; client-supplied tools keep their raw tool-call path.
         if request_body.tools:
             return await _handle_stream_tools(
                 engine,
@@ -911,7 +949,9 @@ async def _handle_stream_tools(
     regresses non-tool-capable engines.
     """
     messages = _to_messages(req.messages)
-    messages = _ensure_identity_prompt(messages, app_config)
+    messages = _ensure_identity_prompt(
+        messages, app_config, model=model, compact=True
+    )
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
     use_cloud = await asyncio.to_thread(_uses_direct_cloud_router, engine, model)
     telemetry_engine = (
@@ -1040,7 +1080,9 @@ async def _handle_stream(
     from openjarvis.server.cloud_router import stream_cloud, stream_local
 
     messages = _to_messages(req.messages)
-    messages = _ensure_identity_prompt(messages, app_config)
+    messages = _ensure_identity_prompt(
+        messages, app_config, model=model, compact=True
+    )
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
 
     # Last user message — recorded as the trace query.
@@ -1219,7 +1261,14 @@ async def list_models(request: Request) -> ModelListResponse:
     configured LiteLLM engine remain here because LiteLLM owns their routing
     and may use provider-qualified IDs that resemble OpenRouter IDs.
     """
-    from openjarvis.server.cloud_router import is_cloud_model, list_local_models
+    import os
+
+    from openjarvis.server.cloud_router import (
+        cloud_key_status,
+        get_provider,
+        is_cloud_model,
+        list_local_models,
+    )
 
     # Prefer engine.list_models() so mock engines work in tests.
     # Filter out direct-cloud model IDs that may appear via MultiEngine, but
@@ -1243,13 +1292,30 @@ async def list_models(request: Request) -> ModelListResponse:
     # the UI auto-select nomic-embed-text and fail every generation with 400.
     model_ids = [m for m in model_ids if not is_embed_only_model(m)]
 
-    # Put the server's configured model first. The web UI auto-selects
-    # chatModels[0] when it has no stored preference, so without this the
-    # picker lands on whatever the engine happens to list first (e.g. a 1B
-    # model) instead of [intelligence] default_model.
+    default_cloud_model = os.environ.get("FRIDAY_CLOUD_MODEL", "").strip()
+    if default_cloud_model and is_cloud_model(default_cloud_model):
+        provider_env = {
+            "openai": "OPENAI_API_KEY",
+            "anthropic": "ANTHROPIC_API_KEY",
+            "google": "GEMINI_API_KEY",
+            "openrouter": "OPENROUTER_API_KEY",
+            "minimax": "MINIMAX_API_KEY",
+            "atlascloud": "ATLASCLOUD_API_KEY",
+        }
+        env_name = provider_env.get(get_provider(default_cloud_model) or "")
+        if env_name and cloud_key_status().get(env_name):
+            model_ids = [default_cloud_model] + [
+                model for model in model_ids if model != default_cloud_model
+            ]
+
+    # Prefer an explicitly configured cloud default. Otherwise use the
+    # server's configured model, which is the existing local default.
+    preferred_model = default_cloud_model if default_cloud_model in model_ids else ""
     active_model = getattr(request.app.state, "model", "")
-    if active_model and active_model in model_ids:
-        model_ids = [active_model] + [m for m in model_ids if m != active_model]
+    if not preferred_model and active_model and active_model in model_ids:
+        preferred_model = active_model
+    if preferred_model:
+        model_ids = [preferred_model] + [m for m in model_ids if m != preferred_model]
 
     return ModelListResponse(
         data=[

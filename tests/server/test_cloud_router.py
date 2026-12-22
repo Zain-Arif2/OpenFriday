@@ -147,6 +147,74 @@ async def test_gui_openrouter_stream_sends_only_supported_chat_fields(
     }
 
 
+@pytest.mark.asyncio
+async def test_gui_reasoning_retry_happens_once_and_streams_once(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setenv("FRIDAY_CLOUD_REASONING", "low")
+    requests: list[dict] = []
+
+    class FakeResponse:
+        def __init__(self, status_code):
+            self.status_code = status_code
+            self.loaded = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                request = httpx.Request(
+                    "POST", "https://openrouter.ai/api/v1/chat/completions"
+                )
+                response = httpx.Response(self.status_code, request=request)
+                raise httpx.HTTPStatusError(
+                    "HTTP 400", request=request, response=response
+                )
+
+        async def aread(self):
+            self.loaded = True
+            return b'{"error":{"message":"Reasoning option unsupported"}}'
+
+        def json(self):
+            return {"error": {"message": "Reasoning option unsupported"}}
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"first"}}]}'
+            yield 'data: {"choices":[{"delta":{"content":" second"}}]}'
+            yield "data: [DONE]"
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def stream(self, _method, _url, **kwargs):
+            requests.append(kwargs["json"].copy())
+            return FakeResponse(400 if len(requests) == 1 else 200)
+
+    monkeypatch.setattr(
+        cloud_router.httpx, "AsyncClient", lambda **_kwargs: FakeClient()
+    )
+
+    tokens = [
+        token
+        async for token in cloud_router.stream_cloud(
+            "openrouter/deepseek/deepseek-r1-0528",
+            [Message(role="user", content="hi")],
+        )
+    ]
+
+    assert tokens == ["first", " second"]
+    assert len(requests) == 2
+    assert requests[0]["reasoning"] == {"effort": "low"}
+    assert "reasoning" not in requests[1]
+
+
 def test_openrouter_http_error_shows_message_and_code_without_metadata(caplog):
     response = httpx.Response(
         400,

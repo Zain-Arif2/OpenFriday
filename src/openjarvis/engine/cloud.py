@@ -264,10 +264,18 @@ def _chat_completion_with_temperature_retry(
     client: Any,
     create_kwargs: Dict[str, Any],
 ) -> Any:
-    """Invoke client.chat.completions.create, retrying without temperature on 400."""
+    """Retry one rejected reasoning option, then supported temperature fallback."""
     try:
         return client.chat.completions.create(**create_kwargs)
     except Exception as exc:
+        if (
+            "reasoning" in create_kwargs
+            and _openrouter_api_status_error(exc)
+            and getattr(exc, "status_code", None) == 400
+        ):
+            retry_kwargs = dict(create_kwargs)
+            retry_kwargs.pop("reasoning", None)
+            return _chat_completion_with_temperature_retry(client, retry_kwargs)
         if "temperature" in create_kwargs and _is_unsupported_temperature_error(exc):
             create_kwargs.pop("temperature", None)
             return client.chat.completions.create(**create_kwargs)
@@ -284,6 +292,22 @@ def _normalize_openrouter_model(model: str) -> str:
     if normalized == "openrouter/auto":
         return normalized
     return normalized.removeprefix("openrouter/")
+
+
+def _openrouter_reasoning_kwargs(model: str) -> Dict[str, Any]:
+    """Return a reasoning effort only for the known DeepSeek R1 family."""
+    if not _is_openrouter_model(model):
+        return {}
+    try:
+        actual_model = _normalize_openrouter_model(model).lower()
+    except ValueError:
+        return {}
+    if not actual_model.startswith("deepseek/deepseek-r1"):
+        return {}
+    mode = os.environ.get("FRIDAY_CLOUD_REASONING", "off").strip().lower()
+    if mode not in {"off", "low"}:
+        mode = "off"
+    return {"reasoning": {"effort": "none" if mode == "off" else "low"}}
 
 
 def _safe_openrouter_detail(value: Any) -> str:
@@ -1186,6 +1210,7 @@ class CloudEngine(InferenceEngine):
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
+        create_kwargs.update(_openrouter_reasoning_kwargs(model))
         # Forward tools / tool_choice (OpenRouter is OpenAI-compatible).
         tools = kwargs.pop("tools", None)
         if tools:
@@ -1802,6 +1827,7 @@ class CloudEngine(InferenceEngine):
             "temperature": temperature,
             "stream": True,
         }
+        create_kwargs.update(_openrouter_reasoning_kwargs(model))
         # Forward tools / tool_choice (OpenRouter is OpenAI-compatible).
         tools = kwargs.pop("tools", None)
         if tools:
@@ -1999,6 +2025,7 @@ class CloudEngine(InferenceEngine):
             if not _is_openai_reasoning_model(model):
                 create_kwargs["temperature"] = temperature
         if _is_openrouter_model(model):
+            create_kwargs.update(_openrouter_reasoning_kwargs(model))
             resp = _openrouter_chat_completion(client, create_kwargs, model=model)
         else:
             resp = _chat_completion_with_temperature_retry(client, create_kwargs)
