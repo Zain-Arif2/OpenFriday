@@ -168,6 +168,102 @@ def test_openrouter_http_error_shows_message_and_code_without_metadata(caplog):
     assert "private prompt content" not in caplog.text
 
 
+@pytest.mark.asyncio
+async def test_openrouter_stream_reads_error_body_before_parsing(monkeypatch, caplog):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    class FakeResponse:
+        status_code = 400
+        loaded = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def raise_for_status(self):
+            request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+            response = httpx.Response(400, request=request)
+            raise httpx.HTTPStatusError("HTTP 400", request=request, response=response)
+
+        async def aread(self):
+            self.loaded = True
+            return (
+                b'{"error":{"message":"Model needs privacy approval.",'
+                b'"code":"privacy_required"}}'
+            )
+
+        def json(self):
+            assert self.loaded
+            return {
+                "error": {
+                    "message": "Model needs privacy approval.",
+                    "code": "privacy_required",
+                    "metadata": {"prompt": "must not appear"},
+                }
+            }
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def stream(self, *_args, **_kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        cloud_router.httpx, "AsyncClient", lambda **_kwargs: FakeClient()
+    )
+
+    with pytest.raises(ValueError, match="privacy_required") as raised:
+        async for _ in cloud_router._stream_openai(
+            "openrouter/auto",
+            [Message(role="user", content="hello")],
+            0.7,
+            1024,
+            base_url="https://openrouter.ai/api/v1",
+            api_key_name="OPENROUTER_API_KEY",
+        ):
+            pass
+
+    assert "Model needs privacy approval." in str(raised.value)
+    assert "must not appear" not in str(raised.value)
+    assert "must not appear" not in caplog.text
+
+
+def test_save_cloud_key_persists_locally_without_exposing_status(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "openfriday" / "cloud-keys.env"
+    monkeypatch.setattr(cloud_router, "_CLOUD_ENV_FILE", path)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    cloud_router.save_cloud_key("OPENROUTER_API_KEY", "dummy-local-test-value")
+
+    assert cloud_router.cloud_key_status()["OPENROUTER_API_KEY"] is True
+    assert path.exists()
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o077 == 0
+
+    cloud_router.save_cloud_key("OPENROUTER_API_KEY", "")
+
+    assert cloud_router.cloud_key_status()["OPENROUTER_API_KEY"] is False
+
+
+def test_saved_cloud_key_is_loaded_into_server_environment(tmp_path, monkeypatch):
+    path = tmp_path / "cloud-keys.env"
+    path.write_text('OPENROUTER_API_KEY="dummy-test-secret"\n', encoding="utf-8")
+    monkeypatch.setattr(cloud_router, "_CLOUD_ENV_FILE", path)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    cloud_router.load_cloud_keys_into_environment()
+
+    assert os.environ["OPENROUTER_API_KEY"] == "dummy-test-secret"
+
+
 def test_load_keys_strips_enclosing_quotes(tmp_path, monkeypatch):
     env_file = tmp_path / "cloud-keys.env"
     env_file.write_text(

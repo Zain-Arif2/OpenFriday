@@ -39,7 +39,16 @@ export async function getCloudKeyStatus(): Promise<CloudKeyStatus> {
 
 export async function saveCloudKey(keyName: string, keyValue: string): Promise<void> {
   if (!isTauri()) {
-    throw new Error('Cloud API keys can be saved in the desktop app only.');
+    const response = await apiFetch('/v1/cloud/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keyName, keyValue }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.detail || `Failed to save cloud key (HTTP ${response.status})`);
+    }
+    return;
   }
   try {
     const { invoke } = await import('@tauri-apps/api/core');

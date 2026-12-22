@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 from collections.abc import AsyncIterator
 from typing import Any, Sequence
 
@@ -92,6 +93,73 @@ def cloud_key_status() -> dict[str, bool]:
         "ATLASCLOUD_API_KEY",
     )
     return {name: bool(keys.get(name)) for name in provider_keys}
+
+
+def load_cloud_keys_into_environment() -> None:
+    """Load saved local cloud keys at server startup without logging them."""
+    for name, value in _load_keys().items():
+        if value:
+            os.environ.setdefault(name, value)
+
+
+def save_cloud_key(key_name: str, key_value: str) -> None:
+    """Persist one provider key in the local user config without logging it."""
+    allowed = {
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "MINIMAX_API_KEY",
+        "ATLASCLOUD_API_KEY",
+    }
+    if key_name not in allowed:
+        raise ValueError("Unsupported cloud provider key name")
+    if any(character in key_value for character in "\r\n\0"):
+        raise ValueError("API key contains an invalid character")
+
+    values: dict[str, str] = {}
+    if _CLOUD_ENV_FILE.exists():
+        for raw in _CLOUD_ENV_FILE.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if line and not line.startswith("#") and "=" in line:
+                name, value = line.split("=", 1)
+                name = name.strip()
+                value = value.strip().strip('"').strip("'")
+                if name in allowed:
+                    values[name] = value
+
+    if key_value:
+        values[key_name] = key_value
+    else:
+        values.pop(key_name, None)
+
+    _CLOUD_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    content = "".join(f'{name}="{value}"\n' for name, value in values.items())
+    temp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=_CLOUD_ENV_FILE.parent,
+            prefix=".cloud-keys-",
+            suffix=".tmp",
+            delete=False,
+        ) as temp_file:
+            temp_name = temp_file.name
+            temp_file.write(content)
+        os.chmod(temp_name, 0o600)
+        os.replace(temp_name, _CLOUD_ENV_FILE)
+        os.chmod(_CLOUD_ENV_FILE, 0o600)
+    finally:
+        if temp_name and os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+    if key_value:
+        os.environ[key_name] = key_value
+    else:
+        os.environ.pop(key_name, None)
 
 
 def get_provider(model: str) -> str | None:
@@ -258,6 +326,7 @@ async def _stream_openai(
                 resp.raise_for_status()
             except httpx.HTTPStatusError as exc:
                 if api_key_name == "OPENROUTER_API_KEY":
+                    await resp.aread()
                     raise _openrouter_http_error(resp, model) from None
                 raise exc
             async for line in resp.aiter_lines():

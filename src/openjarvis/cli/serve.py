@@ -285,6 +285,12 @@ def serve(
     # MultiEngine after local discovery so healthy local fallbacks such as
     # Ollama stay visible even when the configured preferred engine is MLX.
     cloud_engine = None
+    try:
+        from openjarvis.server.cloud_router import load_cloud_keys_into_environment
+
+        load_cloud_keys_into_environment()
+    except Exception as exc:
+        logger.debug("Saved cloud-key loading skipped: %s", type(exc).__name__)
     _has_cloud = (
         os.environ.get("OPENAI_API_KEY")
         or os.environ.get("ANTHROPIC_API_KEY")

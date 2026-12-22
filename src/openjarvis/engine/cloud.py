@@ -318,11 +318,19 @@ def _openrouter_error_fields(exc: Exception) -> tuple[int | None, str, str]:
     response = getattr(exc, "response", None)
     status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
     body = getattr(exc, "body", None)
+    if isinstance(body, (str, bytes)):
+        try:
+            body = json.loads(body)
+        except (TypeError, ValueError):
+            body = None
     if not isinstance(body, dict) and response is not None:
         try:
             body = response.json()
         except Exception:
-            body = None
+            try:
+                body = json.loads(response.text)
+            except (AttributeError, TypeError, ValueError):
+                body = None
 
     error = body.get("error", body) if isinstance(body, dict) else {}
     message = error.get("message") if isinstance(error, dict) else None

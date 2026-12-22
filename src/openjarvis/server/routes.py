@@ -1376,6 +1376,11 @@ async def reload_cloud_engine(request: Request):
                             val = val[1:-1]
                     os.environ[k.strip()] = val
 
+    return await _reload_cloud_engine(request)
+
+
+async def _reload_cloud_engine(request: Request):
+    """Build and install a CloudEngine from the current process keys."""
     # Try to build a fresh CloudEngine.
     try:
         from openjarvis.engine.cloud import CloudEngine
@@ -1424,6 +1429,46 @@ async def cloud_key_status():
     from openjarvis.server.cloud_router import cloud_key_status as get_status
 
     return get_status()
+
+
+@router.post("/v1/cloud/keys")
+async def save_cloud_key(request: Request):
+    """Save a provider key on this machine and refresh the cloud engine."""
+    import os
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(
+            status_code=400, detail="Invalid cloud key request"
+        ) from None
+
+    key_name = body.get("keyName") if isinstance(body, dict) else None
+    key_value = body.get("keyValue") if isinstance(body, dict) else None
+    if not isinstance(key_name, str) or not isinstance(key_value, str):
+        raise HTTPException(status_code=400, detail="Invalid cloud key request")
+    if len(key_value) > 8192:
+        raise HTTPException(status_code=400, detail="API key is too long")
+
+    from openjarvis.server.cloud_router import save_cloud_key as persist_key
+
+    try:
+        persist_key(key_name, key_value.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    # Ensure the environment value used by the engine matches the saved value.
+    value = key_value.strip()
+    if value:
+        os.environ[key_name] = value
+    else:
+        os.environ.pop(key_name, None)
+    reload_result = await _reload_cloud_engine(request)
+    return {
+        "status": "saved",
+        "configured": bool(value),
+        "engine_reloaded": reload_result.get("status") == "ok",
+    }
 
 
 @router.get("/v1/savings")

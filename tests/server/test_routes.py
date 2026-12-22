@@ -2147,3 +2147,35 @@ class TestConfiguredModelOrdering:
         returned = [m["id"] for m in resp.json()["data"]]
         assert "not-installed" not in returned
         assert returned == self._MODELS
+
+
+def test_web_cloud_key_save_is_persistent_and_never_returned(
+    tmp_path, monkeypatch
+):
+    from openjarvis.server import cloud_router, routes
+
+    monkeypatch.setattr(
+        cloud_router, "_CLOUD_ENV_FILE", tmp_path / "cloud-keys.env"
+    )
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    async def reload_success(_request):
+        return {"status": "ok"}
+
+    monkeypatch.setattr(routes, "_reload_cloud_engine", reload_success)
+    client = TestClient(create_app(_make_engine(), "test-model", config=_test_config()))
+
+    response = client.post(
+        "/v1/cloud/keys",
+        json={"keyName": "OPENROUTER_API_KEY", "keyValue": "dummy-test-secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "saved",
+        "configured": True,
+        "engine_reloaded": True,
+    }
+    assert "dummy-test-secret" not in response.text
+    assert client.get("/v1/cloud/keys/status").json()["OPENROUTER_API_KEY"] is True
+    assert (tmp_path / "cloud-keys.env").exists()
