@@ -20,9 +20,11 @@ OpenFriday is a personal assistant built on the OpenJarvis framework. It runs lo
 
 ## Desktop control
 
-The Friday preset enables `open_app`. It currently opens Chrome, Edge, Notepad, Calculator, VS Code, and Explorer by fixed aliases, accepts `http`/`https` URLs and bare domains (including the `gmail` alias), and opens existing folders under `C:\Users\pc\working`. App launches use a fixed executable name and an argument list without a shell. Folder opening resolves the path and rejects traversal, network paths, and locations outside the configured allowlist. Non-Windows systems return an unsupported-platform result.
+The Friday preset enables `open_app`. It opens Chrome, Edge, Notepad, Calculator, VS Code, and Explorer by fixed aliases, accepts `http`/`https` URLs and bare domains (including `gmail`), and opens existing folders beneath the configured allowlist. App launches use fixed executable names or known install paths and a list of arguments with shell execution disabled. Folder paths are resolved and checked against the allowlist, including symlink escapes. Non-Windows systems return an unsupported-platform result.
 
-Friday can use this tool in normal assistant and voice conversations when the model selects it. Deterministic phrase shortcuts before the model are not implemented yet. File opening, folder creation, discovery of arbitrary installed apps, persistent app trust, and app approval prompts are also not implemented yet. No shell command execution, file deletion, moving, renaming, or editing is provided by this tool.
+Simple requests such as `open chrome`, `open gmail`, `open example.com`, `chrome kholo`, and `gmail open karo` are recognized before model inference when the orchestrator has `open_app` enabled. Other phrasing goes through the selected agent, which can still call the tool. The same routing is used by `friday ask`, `friday chat`, and `friday listen`; voice input and spoken output need working STT/TTS backends.
+
+Desktop policy is read from the `[desktop]` config section, with `FRIDAY_DESKTOP_LEVEL` and `FRIDAY_ALLOW_ACTIONS` environment overrides. The default desktop level is 1; level 0 disables opening. `FRIDAY_ASK_BEFORE_RISKY` cannot disable approval requirements. Folder creation and other changes, file opening, arbitrary installed-app discovery, app trust and approval prompts are not implemented in Phase 1. No shell commands, file deletion, moving, renaming, or editing are provided.
 
 ## Install
 
@@ -50,6 +52,9 @@ Set these environment variables when needed:
 | `GITHUB_TOKEN` | Optional GitHub bearer token for higher API limits or private account access. Read from the environment; do not commit it. |
 | `OPENJARVIS_HOME` | Optional override for OpenFriday's config, task, and user skill directory. |
 | `JARVIS_NUM_CTX` | Optional Ollama context override; the Friday preset defaults to 4096 tokens. |
+| `FRIDAY_DESKTOP_LEVEL` | Desktop capability level. Level 0 disables desktop opening; the preset uses level 1. |
+| `FRIDAY_ALLOW_ACTIONS` | Gates future actions that create or change data; folder creation is not implemented in Phase 1. |
+| `FRIDAY_ASK_BEFORE_RISKY` | Risky actions always require approval; this requirement cannot be disabled. |
 
 The task list is stored in `tasks.json` under the configured OpenFriday data directory. GitHub requests use the GitHub API and need internet access.
 

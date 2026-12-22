@@ -7,7 +7,7 @@ import webbrowser
 
 import pytest
 
-from openjarvis.tools.open_app import OpenAppTool
+from openjarvis.tools.open_app import OpenAppTool, parse_open_shortcut
 
 
 @pytest.fixture
@@ -47,9 +47,16 @@ def test_unknown_app_is_rejected(monkeypatch, windows) -> None:
         "data:text/plain,x",
         "ftp://example.com",
         "custom:thing",
+        "https://user:pass@example.com",
     ],
 )
 def test_unsafe_url_schemes_are_rejected(target, monkeypatch, windows) -> None:
+    monkeypatch.setattr(webbrowser, "open", lambda *_: pytest.fail("must not open"))
+    assert not OpenAppTool().execute(kind="url", target=target).success
+
+
+@pytest.mark.parametrize("target", [" https://example.com", "https://example.com\n"])
+def test_url_surrounding_whitespace_is_rejected(target, monkeypatch, windows) -> None:
     monkeypatch.setattr(webbrowser, "open", lambda *_: pytest.fail("must not open"))
     assert not OpenAppTool().execute(kind="url", target=target).success
 
@@ -97,6 +104,27 @@ def test_folder_symlink_escape_and_missing(tmp_path, monkeypatch, windows) -> No
     assert "Folder not found" in result.content
 
 
+def test_configured_system_folder_is_still_blocked(
+    tmp_path, monkeypatch, windows
+) -> None:
+    folder = tmp_path / "configured-system-location"
+    folder.mkdir()
+    monkeypatch.setattr(
+        OpenAppTool,
+        "_is_blocked_folder",
+        staticmethod(lambda _path: True),
+    )
+    monkeypatch.setattr(
+        os,
+        "startfile",
+        lambda *_: pytest.fail("must not open blocked folder"),
+        raising=False,
+    )
+    result = OpenAppTool([folder]).execute(kind="folder", target=str(folder))
+    assert not result.success
+    assert "system and profile" in result.content
+
+
 def test_platform_and_launch_failure(monkeypatch) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
     assert "unsupported" in OpenAppTool().execute(kind="app", target="chrome").content
@@ -113,8 +141,46 @@ def test_platform_and_launch_failure(monkeypatch) -> None:
     assert "Opened" not in result.content
 
 
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        ("open chrome", {"kind": "app", "target": "chrome"}),
+        ("open google chrome", {"kind": "app", "target": "google chrome"}),
+        ("open gmail", {"kind": "url", "target": "gmail"}),
+        ("open example.com", {"kind": "url", "target": "example.com"}),
+        ("chrome kholo", {"kind": "app", "target": "chrome"}),
+        ("gmail open karo", {"kind": "url", "target": "gmail"}),
+        ("open cmd", {"kind": "app", "target": "cmd"}),
+    ],
+)
+def test_simple_open_shortcuts(phrase, expected) -> None:
+    assert parse_open_shortcut(phrase) == expected
+
+
+def test_non_simple_request_is_not_shortcut() -> None:
+    assert parse_open_shortcut("open cmd and run del important.txt") is None
+
+
+def test_open_app_is_registered_as_builtin() -> None:
+    from openjarvis.tools import _BUILTIN_TOOL_MODULES
+
+    assert "open_app" in _BUILTIN_TOOL_MODULES
+
+
+def test_desktop_level_zero_blocks_all_actions(monkeypatch, windows) -> None:
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda *_a, **_kw: pytest.fail("must not launch")
+    )
+    result = OpenAppTool(desktop_level=0).execute(kind="app", target="chrome")
+    assert not result.success
+    assert "disabled" in result.content
+
+
 def test_aliases_and_unavailable_kinds() -> None:
     assert OpenAppTool._open_app.__name__ == "_open_app"
     result = OpenAppTool().execute(kind="new_folder", target="example")
     assert not result.success
     assert "not available" in result.content
+    file_result = OpenAppTool().execute(kind="file", target="payload.bat")
+    assert not file_result.success
+    assert "not available" in file_result.content

@@ -359,6 +359,14 @@ def _build_tools(
             tools.append(tool_cls(channel=channel))
         elif name == "llm":
             tools.append(tool_cls(engine=engine, model=model_name))
+        elif name == "open_app":
+            desktop = config.desktop
+            tools.append(
+                tool_cls(
+                    allowed_dirs=desktop.allowed_dirs,
+                    desktop_level=desktop.level,
+                )
+            )
         elif name in {"file_read", "file_write", "apply_patch", "browser_screenshot"}:
             from openjarvis.tools._paths import file_tool_kwargs
 

@@ -129,6 +129,9 @@ class OrchestratorAgent(ToolUsingAgent):
         context: Optional[AgentContext] = None,
         **kwargs: Any,
     ) -> AgentResult:
+        open_result = self._answer_open_app_shortcut(input)
+        if open_result is not None:
+            return open_result
         if self._mode == "structured":
             return self._run_structured(input, context, **kwargs)
         return self._run_function_calling(input, context, **kwargs)
@@ -420,8 +423,6 @@ class OrchestratorAgent(ToolUsingAgent):
     ) -> AgentResult:
         github_result = self._answer_github_repository_query(input)
         if github_result is not None:
-            self._emit_turn_start(input)
-            self._emit_turn_end(turns=1, content_length=len(github_result.content))
             return github_result
 
         self._emit_turn_start(input)
@@ -632,6 +633,7 @@ class OrchestratorAgent(ToolUsingAgent):
         if not any(tool.spec.name == "github_repos" for tool in self._tools):
             return None
 
+        self._emit_turn_start(input)
         call = ToolCall(
             id="github-repositories-query",
             name="github_repos",
@@ -640,7 +642,9 @@ class OrchestratorAgent(ToolUsingAgent):
         denial = self._check_tool_allowed(call)
         result = denial or self._executor.execute(call)
         if not result.success:
-            return AgentResult(content=result.content, tool_results=[result], turns=1)
+            content = result.content
+            self._emit_turn_end(turns=1, content_length=len(content))
+            return AgentResult(content=content, tool_results=[result], turns=1)
 
         lines = [line.strip() for line in result.content.splitlines() if line.strip()]
         if re.search(r"\bstale\b", input, re.IGNORECASE):
@@ -651,7 +655,28 @@ class OrchestratorAgent(ToolUsingAgent):
                 content = "Stale repositories: " + "; ".join(lines)
         else:
             content = "GitHub repositories: " + "; ".join(lines)
+        self._emit_turn_end(turns=1, content_length=len(content))
         return AgentResult(content=content, tool_results=[result], turns=1)
+
+    def _answer_open_app_shortcut(self, input: str) -> Optional[AgentResult]:
+        """Run a recognized open request before calling the language model."""
+        from openjarvis.tools.open_app import parse_open_shortcut
+
+        shortcut = parse_open_shortcut(input)
+        if shortcut is None or not any(
+            tool.spec.name == "open_app" for tool in self._tools
+        ):
+            return None
+        self._emit_turn_start(input)
+        call = ToolCall(
+            id="open-app-shortcut",
+            name="open_app",
+            arguments=json.dumps(shortcut),
+        )
+        denial = self._check_tool_allowed(call)
+        result = denial or self._executor.execute(call)
+        self._emit_turn_end(turns=1, content_length=len(result.content))
+        return AgentResult(content=result.content, tool_results=[result], turns=1)
 
 
 __all__ = ["OrchestratorAgent"]

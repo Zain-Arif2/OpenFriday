@@ -17,3 +17,9 @@ default_system_prompt = "You are Friday, the assistant of OpenFriday. Identify y
 
 [tools]
 enabled = ["calculator", "think", "github_repos", "task_tracker", "open_app"]
+
+[desktop]
+level = 1
+allow_actions = false
+ask_before_risky = true
+allowed_dirs = ["C:/Users/pc/working"]

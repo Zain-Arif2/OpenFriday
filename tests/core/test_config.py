@@ -31,6 +31,31 @@ class TestDefaults:
         assert cfg.engine.default == "ollama"
         assert cfg.memory.default_backend == "sqlite"
         assert cfg.telemetry.enabled is True
+        assert cfg.desktop.level == 1
+        assert cfg.desktop.allow_actions is False
+        assert cfg.desktop.ask_before_risky is True
+
+    def test_desktop_environment_overrides_toml_and_keeps_approval_required(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        config_path = tmp_path / "config.toml"
+        config_path.write_text(
+            "[desktop]\nlevel = 3\nallow_actions = false\n"
+            'ask_before_risky = false\nallowed_dirs = ["C:/Friday"]\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("FRIDAY_DESKTOP_LEVEL", "0")
+        monkeypatch.setenv("FRIDAY_ALLOW_ACTIONS", "true")
+        load_config.cache_clear()
+        try:
+            cfg = load_config(config_path)
+        finally:
+            load_config.cache_clear()
+
+        assert cfg.desktop.level == 0
+        assert cfg.desktop.allow_actions is True
+        assert cfg.desktop.ask_before_risky is True
+        assert cfg.desktop.allowed_dirs == ["C:/Friday"]
 
     def test_engine_config_defaults(self) -> None:
         ec = EngineConfig()

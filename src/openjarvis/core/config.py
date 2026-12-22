@@ -1119,6 +1119,18 @@ class WeatherToolConfig:
 
 
 @dataclass(slots=True)
+class DesktopConfig:
+    """Safety settings for local desktop actions."""
+
+    level: int = 1
+    allow_actions: bool = False
+    ask_before_risky: bool = True
+    allowed_dirs: list[str] = field(
+        default_factory=lambda: [str(Path.home() / "working")]
+    )
+
+
+@dataclass(slots=True)
 class ToolsConfig:
     """Tools primitive settings — wraps storage and MCP configuration."""
 
@@ -1783,6 +1795,7 @@ class JarvisConfig:
     deep_research: DeepResearchConfig = field(default_factory=DeepResearchConfig)
     learning: LearningConfig = field(default_factory=LearningConfig)
     tools: ToolsConfig = field(default_factory=ToolsConfig)
+    desktop: DesktopConfig = field(default_factory=DesktopConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
@@ -2120,6 +2133,7 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
             "security",
             "channel",
             "tools",
+            "desktop",
             "sandbox",
             "scheduler",
             "workflow",
@@ -2164,6 +2178,29 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
 
         # Mining: dedicated parser for tagged-union submit_target
         cfg.mining = _parse_mining_section(data)
+
+    # Environment overrides are applied after TOML so they always win.
+    desktop_level = os.environ.get("FRIDAY_DESKTOP_LEVEL")
+    if desktop_level is not None:
+        try:
+            cfg.desktop.level = int(desktop_level)
+        except ValueError as exc:
+            raise ValueError(
+                "FRIDAY_DESKTOP_LEVEL must be an integer from 0 to 3"
+            ) from exc
+    if cfg.desktop.level not in {0, 1, 2, 3}:
+        raise ValueError("desktop.level must be an integer from 0 to 3")
+
+    allow_actions = os.environ.get("FRIDAY_ALLOW_ACTIONS")
+    if allow_actions is not None:
+        cfg.desktop.allow_actions = allow_actions.strip().casefold() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    # Risky actions always require approval; configuration cannot disable it.
+    cfg.desktop.ask_before_risky = True
 
     # Apply profile even without a config file (in case defaults set one)
     if not config_path.exists() and cfg.security.profile:

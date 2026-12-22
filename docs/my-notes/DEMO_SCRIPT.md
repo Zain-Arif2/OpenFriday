@@ -2,7 +2,7 @@
 
 ## Desktop control voice demo (Phase 1)
 
-Say: “Friday, open Chrome.” Wait for a successful tool result and spoken confirmation. Then say: “Friday, open Gmail.” Finish with: “Friday, open my projects folder,” using a folder under `C:\Users\pc\working`. Say: “Friday, open cmd”; Friday should explain it is not in the app allowlist. The tool currently depends on the model selecting it; deterministic voice phrase shortcuts are not implemented.
+Say: “Friday, open Chrome.” Wait for a successful tool result and spoken confirmation. Then say: “Friday, open Gmail.” Open the project folder using its full path under `C:\Users\pc\working`. Finally say: “Friday, open cmd”; Friday should report that the app is outside the allowlist. The simple Chrome/Gmail phrases are routed directly to `open_app` before model inference. A real voice recording is **not run** until microphone and STT/TTS setup is available.
 
 Use the repository root as the working directory. Before the demo, make sure `OPENROUTER_API_KEY` is set in the shell environment and set `GITHUB_USER=Zain-Arif2`. Keep the key out of source files. This script uses OpenRouter model `openrouter/google/gemma-4-26b-a4b-it:free` for chat, tool, and standup demos. The first command installs example skills for the current Windows user; use the POSIX alternative shown in the README on macOS/Linux.
 

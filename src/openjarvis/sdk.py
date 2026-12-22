@@ -302,11 +302,19 @@ class Jarvis:
 
         # Agent mode
         if agent is not None:
+            effective_tools = tools
+            if effective_tools is None:
+                configured_tools = {
+                    name.strip()
+                    for name in self._config.tools.enabled.split(",")
+                    if name.strip()
+                }
+                effective_tools = ["open_app"] if "open_app" in configured_tools else []
             return self._run_agent(
                 agent,
                 query,
                 model_name,
-                tools=tools or [],
+                tools=effective_tools,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 context=context,

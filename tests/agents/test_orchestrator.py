@@ -13,6 +13,7 @@ from openjarvis.agents.orchestrator import OrchestratorAgent
 from openjarvis.core.events import EventBus, EventType
 from openjarvis.core.types import Conversation, Message, Role, ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.tools.open_app import OpenAppTool
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -116,6 +117,32 @@ def test_orchestrator_uses_github_tool_for_stale_repository_query() -> None:
     assert "OldRepo" in result.content
     assert "Fresh" not in result.content
     assert len(result.tool_results) == 1
+    assert engine.generate.call_count == 0
+
+
+def test_orchestrator_runs_open_shortcut_before_model(monkeypatch) -> None:
+    import subprocess
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        "openjarvis.tools.open_app.shutil.which", lambda name: f"C:/Apps/{name}.exe"
+    )
+    calls = []
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        lambda argv, **kwargs: (
+            calls.append((argv, kwargs)) if kwargs.get("shell") is False else None
+        ),
+    )
+    engine = _make_engine_no_tools("model must not be called")
+    agent = OrchestratorAgent(engine, "test-model", tools=[OpenAppTool()])
+
+    result = agent.run("chrome kholo")
+
+    assert result.content == "Opened chrome."
+    assert calls == [(["C:/Apps/chrome.exe"], {"shell": False})]
     assert engine.generate.call_count == 0
 
 

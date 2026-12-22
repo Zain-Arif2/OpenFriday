@@ -268,11 +268,21 @@ def chat(
                                 if isinstance(tcls, type) and issubclass(
                                     tcls, BaseTool
                                 ):
-                                    from openjarvis.tools._paths import file_tool_kwargs
+                                    if tname == "open_app":
+                                        tool_instances.append(
+                                            tcls(
+                                                allowed_dirs=config.desktop.allowed_dirs,
+                                                desktop_level=config.desktop.level,
+                                            )
+                                        )
+                                    else:
+                                        from openjarvis.tools._paths import (
+                                            file_tool_kwargs,
+                                        )
 
-                                    tool_instances.append(
-                                        tcls(**file_tool_kwargs(tname, config))
-                                    )
+                                        tool_instances.append(
+                                            tcls(**file_tool_kwargs(tname, config))
+                                        )
                                 elif isinstance(tcls, BaseTool):
                                     tool_instances.append(tcls)
                     mcp_tools, mcp_clients = _load_mcp_tools(

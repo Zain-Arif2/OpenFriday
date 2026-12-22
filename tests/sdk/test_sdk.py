@@ -95,6 +95,29 @@ class TestJarvisAsk:
             assert result == "Agent response"
             j.close()
 
+    def test_voice_sdk_default_tools_include_configured_open_app(self, monkeypatch):
+        import sys
+
+        from openjarvis.agents.orchestrator import OrchestratorAgent
+        from openjarvis.core.registry import AgentRegistry, ToolRegistry
+        from openjarvis.tools.open_app import OpenAppTool
+
+        if not AgentRegistry.contains("orchestrator"):
+            AgentRegistry.register_value("orchestrator", OrchestratorAgent)
+        if not ToolRegistry.contains("open_app"):
+            ToolRegistry.register_value("open_app", OpenAppTool)
+        cfg = JarvisConfig()
+        cfg.agent.default_agent = "orchestrator"
+        cfg.tools.enabled = "open_app"
+        monkeypatch.setattr(sys, "platform", "win32")
+        engine = _make_engine("model should not be called")
+        with patch("openjarvis.sdk.get_engine", return_value=("mock", engine)):
+            assistant = Jarvis(config=cfg, model="test-model")
+            result = assistant.ask("open cmd", agent="orchestrator")
+            assert "allowlist" in result
+            assert engine.generate.call_count == 0
+            assistant.close()
+
     def test_simple_agent_ignores_tool_security_kwargs(self):
         from openjarvis.agents.simple import SimpleAgent
         from openjarvis.core.registry import AgentRegistry
