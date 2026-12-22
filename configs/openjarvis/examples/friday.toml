@@ -8,7 +8,7 @@ default = "ollama"
 num_ctx = 4096
 
 [intelligence]
-default_model = "qwen3:4b"
+default_model = "qwen3.5:0.8b"
 
 [agent]
 default_agent = "orchestrator"

@@ -254,7 +254,7 @@ class TestCLI:
         assert result.exit_code == 0, result.output
         config = load_config(config_path)
         assert config.engine.default == "ollama"
-        assert config.intelligence.default_model == "qwen3:4b"
+        assert config.intelligence.default_model == "qwen3.5:0.8b"
         assert config.agent.default_agent == "orchestrator"
         assert {"github_repos", "task_tracker", "think", "calculator"}.issubset(
             {tool.strip() for tool in config.tools.enabled.split(",")}
