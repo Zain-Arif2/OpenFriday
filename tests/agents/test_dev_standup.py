@@ -50,6 +50,8 @@ def test_dev_standup_uses_both_tool_outputs_in_one_model_call() -> None:
     assert result.turns == 1
     assert engine.generate.call_count == 1
     prompt = "\n".join(message.text for message in engine.generate.call_args.args[0])
+    assert "final user-facing developer standup" in prompt
+    assert "do not explain your reasoning" in prompt
     assert "Ship the patch" in prompt
     assert "OldRepo is stale" in prompt
 
@@ -89,6 +91,26 @@ def test_dev_standup_strips_think_tags_and_caps_length() -> None:
     assert "<think>" not in result.content
     assert "private reasoning" not in result.content
     assert len(result.content.split()) <= 120
+
+
+def test_dev_standup_falls_back_when_model_returns_reasoning() -> None:
+    agent, engine = _agent(
+        _tool("task_tracker", "No open tasks."),
+        _tool(
+            "github_repos", "OpenFriday: 45d since push, 2 stars, 1 open issues [STALE]"
+        ),
+    )
+    engine.generate.return_value["content"] = (
+        "We are given task data. We must output a standup. Let me reason about it."
+    )
+
+    result = agent.run("standup")
+
+    assert "We are given" not in result.content
+    assert "No open tasks are tracked" in result.content
+    assert "OpenFriday needs attention" in result.content
+    assert "45 days ago" in result.content
+    assert engine.generate.call_args.kwargs["max_tokens"] <= 256
 
 
 def test_dev_standup_is_registered() -> None:

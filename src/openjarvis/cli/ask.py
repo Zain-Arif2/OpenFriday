@@ -23,6 +23,7 @@ from openjarvis.core.types import Message, Role
 from openjarvis.engine import (
     EngineConnectionError,
     EngineContextLengthError,
+    EngineOutOfMemoryError,
     discover_engines,
     discover_models,
     get_engine,
@@ -1153,6 +1154,9 @@ def ask(
             # config (hint_no_engine) would be misleading here.
             console.print(f"[red]{exc}[/red]")
             sys.exit(1)
+        except EngineOutOfMemoryError as exc:
+            console.print(f"[red]{exc}[/red]")
+            sys.exit(1)
         except EngineConnectionError as exc:
             console.print(f"[red]Engine error:[/red] {exc}")
             console.print(hint_no_engine())
@@ -1257,6 +1261,9 @@ def ask(
     except EngineContextLengthError as exc:
         # Not a reachability problem — pointing the user at server/host
         # config (hint_no_engine) would be misleading here.
+        console.print(f"[red]{exc}[/red]")
+        sys.exit(1)
+    except EngineOutOfMemoryError as exc:
         console.print(f"[red]{exc}[/red]")
         sys.exit(1)
     except EngineConnectionError as exc:

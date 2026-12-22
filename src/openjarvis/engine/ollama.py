@@ -15,6 +15,7 @@ from openjarvis.core.registry import EngineRegistry
 from openjarvis.core.types import Message
 from openjarvis.engine._base import (
     EngineConnectionError,
+    EngineOutOfMemoryError,
     InferenceEngine,
     estimate_prompt_tokens,
     messages_to_dicts,
@@ -71,17 +72,30 @@ def _is_control_token_only_args(raw_args: Any) -> bool:
     return saw_token
 
 
-def _default_num_ctx() -> int:
+def _default_num_ctx(fallback: int = 16384) -> int:
     """Default context window (tokens). Override with ``JARVIS_NUM_CTX``.
 
-    Raised above Ollama's 4k default so an image (which costs many tokens)
-    plus a real conversation fit. 16k is comfortable for small models on a
-    typical consumer GPU.
+    A configured engine context is used when the environment variable is unset.
+    Other users retain the upstream 16k OpenJarvis default.
     """
     try:
-        return int(os.environ.get("JARVIS_NUM_CTX", "16384"))
+        return int(os.environ.get("JARVIS_NUM_CTX", str(fallback)))
     except ValueError:
-        return 16384
+        return fallback
+
+
+_OOM_USER_MESSAGE = (
+    "Not enough memory for this context size. Try a smaller `num_ctx`, close "
+    "other apps, or use a smaller model."
+)
+
+
+def _looks_like_ollama_oom(detail: str) -> bool:
+    low = detail.lower()
+    return any(
+        marker in low
+        for marker in ("out-of-memory", "out of memory", "failed to allocate buffer")
+    )
 
 
 def _ollama_request_options(
@@ -89,6 +103,7 @@ def _ollama_request_options(
     temperature: float,
     max_tokens: int,
     kwargs: Dict[str, Any],
+    default_num_ctx: int = 16384,
 ) -> Dict[str, Any]:
     """Build Ollama ``options`` dict from generate/stream kwargs."""
     options: Dict[str, Any] = {
@@ -98,7 +113,7 @@ def _ollama_request_options(
     if kwargs.get("num_ctx") is not None:
         options["num_ctx"] = int(kwargs["num_ctx"])
     else:
-        options["num_ctx"] = _default_num_ctx()
+        options["num_ctx"] = _default_num_ctx(default_num_ctx)
     if kwargs.get("num_gpu") is not None:
         options["num_gpu"] = int(kwargs["num_gpu"])
     return options
@@ -121,6 +136,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         host: str | None = None,
         *,
         timeout: float = 1800.0,
+        num_ctx: int | None = None,
     ) -> None:
         # Priority: explicit host (from config.toml) > OLLAMA_HOST env var > default
         self._host = normalize_ollama_host(host or "") or ollama_host_from_env(
@@ -130,6 +146,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # wedged token read is bounded by ``timeout`` instead of hanging the
         # single event loop for the httpx default.
         self._timeout = timeout
+        self._num_ctx = num_ctx if num_ctx and num_ctx > 0 else 16384
         # Injection seam for tests: an ``httpx.MockTransport`` swapped in here drives
         # the async stream path with no real Ollama server. ``None`` in production so
         # httpx uses its default networking.
@@ -166,6 +183,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 temperature=temperature,
                 max_tokens=max_tokens,
                 kwargs=kwargs,
+                default_num_ctx=self._num_ctx,
             ),
         }
         # Disable extended thinking by default (Qwen3.5 etc.).
@@ -202,6 +220,8 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
             ) from exc
         except httpx.HTTPStatusError as exc:
             body = exc.response.text[:500] if exc.response else ""
+            if _looks_like_ollama_oom(body):
+                raise EngineOutOfMemoryError(_OOM_USER_MESSAGE) from exc
             raise RuntimeError(
                 f"Ollama returned {exc.response.status_code}: {body}"
             ) from exc
@@ -288,6 +308,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 temperature=temperature,
                 max_tokens=max_tokens,
                 kwargs=kwargs,
+                default_num_ctx=self._num_ctx,
             ),
         }
         # Mirror generate()'s default: disable extended thinking unless the
@@ -387,6 +408,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 temperature=temperature,
                 max_tokens=max_tokens,
                 kwargs=kwargs,
+                default_num_ctx=self._num_ctx,
             ),
         }
         if "think" not in kwargs:
@@ -402,6 +424,11 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
             payload, messages, retry_without_tools=bool(tools)
         ):
             yield chunk
+
+    def _raise_stream_http_error(self, status: int, detail: str) -> None:
+        if _looks_like_ollama_oom(detail):
+            raise EngineOutOfMemoryError(_OOM_USER_MESSAGE)
+        super()._raise_stream_http_error(status, detail)
 
     async def _run_stream(
         self,

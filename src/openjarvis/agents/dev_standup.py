@@ -3,11 +3,58 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Optional
 
 from openjarvis.agents._stubs import AgentContext, AgentResult, ToolUsingAgent
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
+
+_REPO_STATUS = re.compile(
+    r"^(?P<name>.+?): (?P<days>\d+)d since push, (?P<stars>\d+) stars, "
+    r"(?P<issues>\d+) open issues(?P<stale> \[STALE\])?$"
+)
+
+
+def _fallback_standup(task_report: str, repo_report: str) -> str:
+    """Build a short data-grounded briefing if the model returns analysis text."""
+    task_lines = [
+        line.strip()
+        for line in task_report.splitlines()
+        if line.strip() and line.strip() != "No open tasks."
+    ][:3]
+    priorities = (
+        "Priorities: " + "; ".join(task_lines)
+        if task_lines
+        else "Priorities: No open tasks are tracked."
+    )
+
+    repositories = []
+    for line in repo_report.splitlines():
+        match = _REPO_STATUS.match(line.strip())
+        if match:
+            details = match.groupdict()
+            repositories.append(
+                (
+                    bool(details["stale"]),
+                    int(details["issues"]),
+                    int(details["days"]),
+                    details["name"],
+                    details,
+                )
+            )
+    if repositories:
+        _, _, _, name, details = max(repositories)
+        attention = (
+            f"Repository: {name} needs attention: last push was "
+            f"{details['days']} days ago, with {details['issues']} open issues."
+        )
+    elif repo_report.startswith("github_repos unavailable:"):
+        attention = "Repository: GitHub status is unavailable right now."
+    else:
+        attention = "Repository: No repository status was available."
+
+    return f"{priorities}\n{attention}\nKeep up the steady progress."
 
 
 @AgentRegistry.register("dev_standup")
@@ -61,10 +108,14 @@ class DevStandupAgent(ToolUsingAgent):
             Message(
                 role=Role.SYSTEM,
                 content=(
-                    "Write a plain-text developer standup under 120 words. Include "
-                    "the top 3 priorities, one repository needing attention and why, "
-                    "and one encouraging sentence. Use only the task and repository "
-                    "data supplied by the user message. If a source is unavailable, "
+                    "Write a final user-facing developer standup in plain text, "
+                    "under 100 words. Output only the briefing: do not explain "
+                    "your reasoning, quote these instructions, or describe the "
+                    "input data. Include up to 3 task priorities; if there are no "
+                    "open tasks, say that clearly. Name one repository needing "
+                    "attention and give a reason supported by the repository data. "
+                    "Finish with one encouraging sentence. Use only the task and "
+                    "repository data supplied below. If a source is unavailable, "
                     "say so briefly and do not invent facts."
                 ),
             ),
@@ -76,8 +127,18 @@ class DevStandupAgent(ToolUsingAgent):
                 ),
             ),
         ]
-        generated = self._generate(messages)
+        configured_max_tokens = self._max_tokens
+        self._max_tokens = min(configured_max_tokens, 256)
+        try:
+            generated = self._generate(messages)
+        finally:
+            self._max_tokens = configured_max_tokens
         content = self._strip_think_tags(generated.get("content", ""))
+        lowered = content.lstrip().lower()
+        if not content or lowered.startswith(
+            ("we are given", "the user says", "we must", "steps:", "let me")
+        ):
+            content = _fallback_standup(task_report, repo_report)
         words = content.split()
         if len(words) > 120:
             content = " ".join(words[:120])

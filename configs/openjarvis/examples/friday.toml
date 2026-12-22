@@ -4,6 +4,9 @@
 [engine]
 default = "ollama"
 
+[engine.ollama]
+num_ctx = 4096
+
 [intelligence]
 default_model = "qwen3:4b"
 

@@ -26,6 +26,10 @@ class EngineContextLengthError(EngineConnectionError):
     is_context_length_error: bool = True
 
 
+class EngineOutOfMemoryError(EngineConnectionError):
+    """The inference engine could not allocate memory for the request."""
+
+
 # Substrings that identify an error body as a context-window overflow (vLLM,
 # SGLang, and OpenAI-compatible servers phrase this a few different ways).
 # Every marker is anchored on "context" on purpose: generic phrases like
@@ -123,6 +127,7 @@ __all__ = [
     "CONTEXT_LENGTH_MARKERS",
     "EngineConnectionError",
     "EngineContextLengthError",
+    "EngineOutOfMemoryError",
     "InferenceEngine",
     "estimate_prompt_tokens",
     "looks_like_context_length_error",

@@ -17,7 +17,7 @@ except ImportError:  # respx is an optional test-only dep; the async MockTranspo
 
 from openjarvis.core.registry import EngineRegistry
 from openjarvis.core.types import Message, Role
-from openjarvis.engine._base import EngineConnectionError
+from openjarvis.engine._base import EngineConnectionError, EngineOutOfMemoryError
 from openjarvis.engine.ollama import OllamaEngine, _is_control_token_only_args
 
 # respx-backed tests exercise the SYNC client paths (generate/list_models/health)
@@ -57,6 +57,22 @@ class TestOllamaGenerate:
         assert result["usage"]["completion_tokens"] == 5
         assert result["usage"]["total_tokens"] == 15
 
+    def test_generate_uses_configured_context(
+        self, engine: OllamaEngine, monkeypatch
+    ) -> None:  # noqa: ANN001
+        monkeypatch.delenv("JARVIS_NUM_CTX", raising=False)
+        engine._num_ctx = 4096
+        with respx.mock:
+            route = respx.post("http://testhost:11434/api/chat").mock(
+                return_value=httpx.Response(
+                    200,
+                    json={"message": {"content": "ok"}, "model": "qwen3:4b"},
+                )
+            )
+            engine.generate([Message(role=Role.USER, content="Hi")], model="qwen3:4b")
+        payload = json.loads(route.calls.last.request.content)
+        assert payload["options"]["num_ctx"] == 4096
+
     def test_generate_connection_error(self, engine: OllamaEngine) -> None:
         with respx.mock:
             respx.post("http://testhost:11434/api/chat").mock(
@@ -66,6 +82,43 @@ class TestOllamaGenerate:
                 engine.generate(
                     [Message(role=Role.USER, content="Hi")], model="qwen3:8b"
                 )
+
+    def test_generate_out_of_memory_has_short_user_message(
+        self, engine: OllamaEngine
+    ) -> None:
+        body = (
+            '{"error":"llama-server reported out-of-memory during startup: '
+            "ggml_backend_cpu_buffer_type_alloc_buffer: failed to allocate buffer "
+            'of size 2415919104"}'
+        )
+        with respx.mock:
+            respx.post("http://testhost:11434/api/chat").mock(
+                return_value=httpx.Response(500, text=body)
+            )
+            with pytest.raises(EngineOutOfMemoryError) as error:
+                engine.generate(
+                    [Message(role=Role.USER, content="Hi")], model="qwen3:4b"
+                )
+        assert str(error.value) == (
+            "Not enough memory for this context size. Try a smaller `num_ctx`, "
+            "close other apps, or use a smaller model."
+        )
+
+    @pytest.mark.asyncio
+    async def test_stream_oom_has_the_same_short_user_message(
+        self, engine: OllamaEngine
+    ) -> None:
+        engine._async_transport = httpx.MockTransport(
+            lambda request: httpx.Response(
+                500,
+                text='{"error":"llama-server reported out-of-memory while loading"}',
+            )
+        )
+        with pytest.raises(EngineOutOfMemoryError, match="Not enough memory"):
+            async for _ in engine.stream(
+                [Message(role=Role.USER, content="Hi")], model="qwen3:4b"
+            ):
+                pass
 
 
 @requires_respx

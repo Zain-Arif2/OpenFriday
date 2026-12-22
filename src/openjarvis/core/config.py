@@ -369,6 +369,7 @@ class OllamaEngineConfig:
     """Per-engine config for Ollama."""
 
     host: str = ""
+    num_ctx: int | None = None
 
 
 @dataclass(slots=True)

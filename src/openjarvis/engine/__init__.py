@@ -12,6 +12,7 @@ import openjarvis.engine.openai_compat_engines  # noqa: F401
 from openjarvis.engine._base import (
     EngineConnectionError,
     EngineContextLengthError,
+    EngineOutOfMemoryError,
     InferenceEngine,
     looks_like_context_length_error,
     messages_to_dicts,
@@ -41,6 +42,7 @@ _register_optional_engines()
 __all__ = [
     "EngineConnectionError",
     "EngineContextLengthError",
+    "EngineOutOfMemoryError",
     "InferenceEngine",
     "discover_engines",
     "discover_models",

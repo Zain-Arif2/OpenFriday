@@ -37,6 +37,10 @@ def _make_engine(key: str, config: JarvisConfig) -> InferenceEngine:
     """Instantiate a registered engine with the appropriate config host."""
     cls = EngineRegistry.get(key)
 
+    if key == "ollama":
+        cfg = config.engine.ollama
+        return cls(host=cfg.host or None, num_ctx=cfg.num_ctx)
+
     # LiteLLM cannot enumerate every model supported by every provider.  Its
     # list_models() contract therefore advertises the configured default
     # model, which must be supplied when discovery constructs the engine.
