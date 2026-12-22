@@ -583,7 +583,7 @@ export function CommandPalette() {
           ) : tab === 'catalogue' ? (
             <span>Models are downloaded from the Ollama registry</span>
           ) : (
-            <span>API keys are stored locally and never sent to OpenFriday servers</span>
+            <span>API keys are saved on this computer and sent only to the selected provider for inference.</span>
           )}
         </div>
       </div>

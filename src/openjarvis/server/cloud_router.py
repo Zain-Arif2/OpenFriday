@@ -20,7 +20,10 @@ import httpx
 from openjarvis.core.ollama_host import ollama_host_from_env
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message
-from openjarvis.engine.cloud import _normalize_openrouter_model
+from openjarvis.engine.cloud import (
+    _decode_openrouter_error_body,
+    _normalize_openrouter_model,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -198,12 +201,21 @@ def _openrouter_model_id(model: str) -> str:
 def _openrouter_http_error(response: httpx.Response, model: str) -> ValueError:
     """Build a safe GUI-facing error from OpenRouter's message and code only."""
     try:
-        body = response.json()
-    except (ValueError, json.JSONDecodeError):
+        body = _decode_openrouter_error_body(response.json())
+    except Exception:
         body = None
+    if not body:
+        body = _decode_openrouter_error_body(response.text)
     error = body.get("error", body) if isinstance(body, dict) else {}
-    message = error.get("message") if isinstance(error, dict) else None
-    code = error.get("code") if isinstance(error, dict) else None
+    if isinstance(error, str):
+        message = error
+        code = body.get("code") if isinstance(body, dict) else None
+    elif isinstance(error, dict):
+        message = error.get("message") or error.get("detail") or body.get("message")
+        code = error.get("code") or body.get("code")
+    else:
+        message = None
+        code = None
     message = str(message or "Request was rejected.")
     code = str(code) if code is not None else ""
     safe_key_prefix = "sk" + "-or-"

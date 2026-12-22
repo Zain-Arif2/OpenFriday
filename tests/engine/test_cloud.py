@@ -823,6 +823,28 @@ def test_openrouter_bad_request_shows_safe_provider_message(
     assert "Google AI Studio" not in caplog.text
 
 
+def test_openrouter_error_parser_reads_sdk_repr_body() -> None:
+    from openjarvis.engine.cloud import _openrouter_error_fields
+
+    response = httpx.Response(
+        400,
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+        text="not-json",
+    )
+    error = openai.BadRequestError(
+        "Error code: 400 - {'error': {'message': 'Model rejected request', "
+        "'code': 'provider_rejected'}}",
+        response=response,
+        body=None,
+    )
+
+    status, message, code = _openrouter_error_fields(error)
+
+    assert status == 400
+    assert message == "Model rejected request"
+    assert code == "provider_rejected"
+
+
 @pytest.mark.asyncio
 async def test_openrouter_stream_bad_request_surfaces_safe_provider_reason(
     caplog: pytest.LogCaptureFixture,

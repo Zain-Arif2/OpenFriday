@@ -5,6 +5,7 @@ OpenAI, Anthropic, Google, MiniMax, DeepSeek, and Atlas Cloud API backends.
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import os
@@ -313,28 +314,64 @@ def _openrouter_api_status_error(exc: Exception) -> bool:
     return isinstance(exc, openai.APIStatusError)
 
 
+def _decode_openrouter_error_body(value: Any) -> Any:
+    """Decode JSON or SDK repr text without exposing the raw error body."""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    if not isinstance(value, str):
+        return None
+    try:
+        decoded = json.loads(value)
+        if isinstance(decoded, dict):
+            return decoded
+    except (TypeError, ValueError):
+        pass
+    start = value.find("{")
+    while start >= 0:
+        candidate = value[start:]
+        try:
+            decoded = ast.literal_eval(candidate)
+        except (SyntaxError, ValueError, TypeError, MemoryError, RecursionError):
+            decoded = None
+        if isinstance(decoded, dict):
+            return decoded
+        start = value.find("{", start + 1)
+    return None
+
+
 def _openrouter_error_fields(exc: Exception) -> tuple[int | None, str, str]:
     """Read only safe structured message and code from an SDK error."""
     response = getattr(exc, "response", None)
     status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
-    body = getattr(exc, "body", None)
-    if isinstance(body, (str, bytes)):
+    candidates = [getattr(exc, "body", None)]
+    if response is not None:
         try:
-            body = json.loads(body)
-        except (TypeError, ValueError):
-            body = None
-    if not isinstance(body, dict) and response is not None:
-        try:
-            body = response.json()
+            candidates.append(response.json())
         except Exception:
             try:
-                body = json.loads(response.text)
-            except (AttributeError, TypeError, ValueError):
-                body = None
+                candidates.append(response.text)
+            except Exception:
+                pass
+    candidates.extend([getattr(exc, "message", None), *getattr(exc, "args", ())])
 
-    error = body.get("error", body) if isinstance(body, dict) else {}
-    message = error.get("message") if isinstance(error, dict) else None
-    code = error.get("code") if isinstance(error, dict) else None
+    body = next(
+        (
+            decoded
+            for candidate in candidates
+            if (decoded := _decode_openrouter_error_body(candidate))
+        ),
+        {},
+    )
+    error = body.get("error", body)
+    if isinstance(error, str):
+        message, code = error, body.get("code")
+    elif isinstance(error, dict):
+        message = error.get("message") or error.get("detail") or body.get("message")
+        code = error.get("code") or body.get("code")
+    else:
+        message, code = body.get("message"), body.get("code")
     safe_message = (
         _safe_openrouter_detail(message) if message else "Request was rejected."
     )
