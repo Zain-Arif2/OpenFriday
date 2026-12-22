@@ -1414,6 +1414,18 @@ async def reload_cloud_engine(request: Request):
     return {"status": "ok", "message": "Cloud engine reloaded"}
 
 
+@router.get("/v1/cloud/keys/status")
+async def cloud_key_status():
+    """Return cloud provider-key presence for the web model picker.
+
+    The values are booleans only; provider secrets stay in server memory or
+    the configured local cloud-keys file and are never returned to clients.
+    """
+    from openjarvis.server.cloud_router import cloud_key_status as get_status
+
+    return get_status()
+
+
 @router.get("/v1/savings")
 async def savings(request: Request):
     """Return savings summary compared to cloud providers.

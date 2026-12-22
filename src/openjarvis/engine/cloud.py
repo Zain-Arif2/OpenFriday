@@ -313,8 +313,8 @@ def _openrouter_api_status_error(exc: Exception) -> bool:
     return isinstance(exc, openai.APIStatusError)
 
 
-def _openrouter_error_fields(exc: Exception) -> tuple[int | None, str, Any]:
-    """Read structured `error.message` and `error.metadata` from an SDK error."""
+def _openrouter_error_fields(exc: Exception) -> tuple[int | None, str, str]:
+    """Read only safe structured message and code from an SDK error."""
     response = getattr(exc, "response", None)
     status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
     body = getattr(exc, "body", None)
@@ -326,12 +326,12 @@ def _openrouter_error_fields(exc: Exception) -> tuple[int | None, str, Any]:
 
     error = body.get("error", body) if isinstance(body, dict) else {}
     message = error.get("message") if isinstance(error, dict) else None
-    metadata = error.get("metadata") if isinstance(error, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
     safe_message = (
         _safe_openrouter_detail(message) if message else "Request was rejected."
     )
-    safe_metadata = _safe_openrouter_detail(metadata) if metadata is not None else ""
-    return status, safe_message, safe_metadata
+    safe_code = _safe_openrouter_detail(code) if code is not None else ""
+    return status, safe_message, safe_code
 
 
 def _openrouter_chat_completion(
@@ -343,18 +343,19 @@ def _openrouter_chat_completion(
     except Exception as exc:
         if not _openrouter_api_status_error(exc):
             raise
-        status, message, metadata = _openrouter_error_fields(exc)
+        status, message, code = _openrouter_error_fields(exc)
         status_text = str(status) if status is not None else "HTTP error"
+        code_text = f" (code: {code})" if code else ""
         logger.debug(
-            "OpenRouter rejected request: status=%s model=%s message=%s metadata=%s",
+            "OpenRouter rejected request: status=%s code=%s model=%s message=%s",
             status_text,
-            model,
+            code or "unknown",
+            _safe_openrouter_detail(model),
             message,
-            metadata,
         )
         raise EngineProviderError(
-            f"OpenRouter rejected the request ({status_text}): {message}. "
-            f"Model: {model}."
+            f"OpenRouter rejected the request ({status_text}){code_text}: {message}. "
+            f"Model: {_safe_openrouter_detail(model)}."
         ) from None
 
 

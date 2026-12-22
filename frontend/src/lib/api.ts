@@ -18,7 +18,16 @@ export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_I
 export type CloudKeyStatus = Record<string, boolean>;
 
 export async function getCloudKeyStatus(): Promise<CloudKeyStatus> {
-  if (!isTauri()) return {};
+  if (!isTauri()) {
+    const response = await apiFetch('/v1/cloud/keys/status');
+    if (!response.ok) {
+      throw new Error(`Failed to read cloud provider status (HTTP ${response.status})`);
+    }
+    const status = await response.json() as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(status).map(([name, configured]) => [name, configured === true]),
+    );
+  }
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     const rows = await invoke<Array<{ key: string; set: boolean }>>('get_cloud_key_status');

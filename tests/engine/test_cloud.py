@@ -788,9 +788,10 @@ def test_openrouter_bad_request_shows_safe_provider_message(
     body = {
         "error": {
             "message": "The selected model is temporarily unavailable.",
+            "code": 402,
             "metadata": {
                 "provider_name": "Google AI Studio",
-                "debug": "Authorization: Bearer synthetic-canary",
+                "debug": "prompt text must never be logged",
             },
         }
     }
@@ -813,12 +814,51 @@ def test_openrouter_bad_request_shows_safe_provider_message(
 
     message = str(raised.value)
     assert "OpenRouter rejected the request (400)" in message
+    assert "code: 402" in message
     assert "The selected model is temporarily unavailable." in message
     assert "Model: openrouter/google/gemma-4-26b-a4b-it:free" in message
     assert "Traceback" not in message
-    assert "synthetic-canary" not in message
-    assert "synthetic-canary" not in caplog.text
-    assert "Google AI Studio" in caplog.text
+    assert "prompt text" not in message
+    assert "prompt text" not in caplog.text
+    assert "Google AI Studio" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_openrouter_stream_bad_request_surfaces_safe_provider_reason(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    body = {
+        "error": {
+            "message": "This model does not support tools.",
+            "code": "unsupported_tool",
+            "metadata": {"raw": "private prompt content"},
+        }
+    }
+    response = httpx.Response(
+        400,
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+        json=body,
+    )
+    client = mock.MagicMock()
+    client.chat.completions.create.side_effect = openai.BadRequestError(
+        "HTTP 400", response=response, body=body
+    )
+    engine = CloudEngine()
+    engine._openrouter_client = client
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(EngineProviderError) as raised:
+        async for _ in engine._stream_openrouter(
+            [Message(role=Role.USER, content="hello")],
+            model="openrouter/anthropic/claude-sonnet-4.5",
+            temperature=0.7,
+            max_tokens=1024,
+        ):
+            pass
+
+    assert "This model does not support tools." in str(raised.value)
+    assert "code: unsupported_tool" in str(raised.value)
+    assert "private prompt content" not in str(raised.value)
+    assert "private prompt content" not in caplog.text
 
 
 def test_openrouter_unsupported_temperature_retry_stops_after_one_retry() -> None:

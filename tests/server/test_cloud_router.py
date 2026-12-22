@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
 from openjarvis.core.types import Message
@@ -77,6 +78,94 @@ async def test_stream_cloud_normalizes_openrouter_model_before_forwarding(
 
     assert tokens == ["ok"]
     assert captured["model"] == expected_forwarded_model
+
+
+@pytest.mark.asyncio
+async def test_gui_openrouter_stream_sends_only_supported_chat_fields(
+    monkeypatch,
+):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    captured: dict = {}
+
+    class FakeResponse:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"ok"}}]}'
+            yield "data: [DONE]"
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def stream(self, method, url, **kwargs):
+            captured.update(method=method, url=url, **kwargs)
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        cloud_router.httpx, "AsyncClient", lambda **_kwargs: FakeClient()
+    )
+    messages = [
+        Message(role="system", content="Friday"),
+        Message(role="user", content="hi"),
+    ]
+
+    tokens = [
+        token
+        async for token in cloud_router.stream_cloud(
+            "openrouter/anthropic/claude-sonnet-4.5", messages, 0.4, 777
+        )
+    ]
+
+    assert tokens == ["ok"]
+    assert captured["json"] == {
+        "model": "anthropic/claude-sonnet-4.5",
+        "messages": [
+            {"role": "system", "content": "Friday"},
+            {"role": "user", "content": "hi"},
+        ],
+        "temperature": 0.4,
+        "max_tokens": 777,
+        "stream": True,
+    }
+    assert set(captured["json"]) == {
+        "model",
+        "messages",
+        "temperature",
+        "max_tokens",
+        "stream",
+    }
+
+
+def test_openrouter_http_error_shows_message_and_code_without_metadata(caplog):
+    response = httpx.Response(
+        400,
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+        json={
+            "error": {
+                "message": "The selected model needs an account setting.",
+                "code": "privacy_required",
+                "metadata": {"raw": "private prompt content"},
+            }
+        },
+    )
+
+    error = cloud_router._openrouter_http_error(response, "openrouter/auto")
+
+    assert "The selected model needs an account setting." in str(error)
+    assert "code: privacy_required" in str(error)
+    assert "private prompt content" not in str(error)
+    assert "private prompt content" not in caplog.text
 
 
 def test_load_keys_strips_enclosing_quotes(tmp_path, monkeypatch):

@@ -8,7 +8,9 @@ httpx directly so no cloud SDK packages are required.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from typing import Any, Sequence
 
@@ -17,6 +19,9 @@ import httpx
 from openjarvis.core.ollama_host import ollama_host_from_env
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message
+from openjarvis.engine.cloud import _normalize_openrouter_model
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Key / provider detection
@@ -74,6 +79,21 @@ def _load_keys() -> dict[str, str]:
     return keys
 
 
+def cloud_key_status() -> dict[str, bool]:
+    """Return configured provider-key presence without exposing key values."""
+    keys = _load_keys()
+    provider_keys = (
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "MINIMAX_API_KEY",
+        "ATLASCLOUD_API_KEY",
+    )
+    return {name: bool(keys.get(name)) for name in provider_keys}
+
+
 def get_provider(model: str) -> str | None:
     """Return the provider for a model name, or None if it's a local model."""
     # Bare GPT-OSS names and Ollama tags are local, despite the "gpt-" prefix.
@@ -104,13 +124,51 @@ def is_cloud_model(model: str) -> bool:
 
 def _openrouter_model_id(model: str) -> str:
     """Return the provider-facing ID for an OpenRouter model."""
-    prefix = "openrouter/"
-    candidate = model.removeprefix(prefix)
-    # OpenRouter owns IDs such as "openrouter/auto" itself. Only remove the
-    # LiteLLM routing prefix when the remainder is still a provider/model ID.
-    if model.startswith(prefix) and "/" in candidate:
-        return candidate
-    return model
+    return _normalize_openrouter_model(model)
+
+
+def _openrouter_http_error(response: httpx.Response, model: str) -> ValueError:
+    """Build a safe GUI-facing error from OpenRouter's message and code only."""
+    try:
+        body = response.json()
+    except (ValueError, json.JSONDecodeError):
+        body = None
+    error = body.get("error", body) if isinstance(body, dict) else {}
+    message = error.get("message") if isinstance(error, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    message = str(message or "Request was rejected.")
+    code = str(code) if code is not None else ""
+    safe_key_prefix = "sk" + "-or-"
+
+    def redact(value: str) -> str:
+        value = re.sub(
+            rf"(?i){re.escape(safe_key_prefix)}[A-Za-z0-9_-]+", "[REDACTED]", value
+        )
+        value = re.sub(
+            r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s,;]+",
+            r"\1[REDACTED]",
+            value,
+        )
+        value = re.sub(r"(?i)\bbearer\s+[^\s,;]+", "Bearer [REDACTED]", value)
+        return value
+
+    message = redact(message)[:1000]
+    code = redact(code)[:200]
+    safe_model = redact(model)[:200]
+    status = response.status_code
+    code_text = f" (code: {code})" if code else ""
+    safe_error = (
+        f"OpenRouter rejected the request ({status}){code_text}: {message}. "
+        f"Model: {safe_model}."
+    )
+    logger.warning(
+        "OpenRouter rejected request: status=%s code=%s model=%s message=%s",
+        status,
+        code or "unknown",
+        safe_model,
+        message,
+    )
+    return ValueError(safe_error)
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +254,12 @@ async def _stream_openai(
                 "Content-Type": "application/json",
             },
         ) as resp:
-            resp.raise_for_status()
+            try:
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                if api_key_name == "OPENROUTER_API_KEY":
+                    raise _openrouter_http_error(resp, model) from None
+                raise exc
             async for line in resp.aiter_lines():
                 if not line.startswith("data: "):
                     continue
