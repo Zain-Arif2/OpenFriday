@@ -1,6 +1,6 @@
 # OpenFriday three-minute demo
 
-Use the repository root as the working directory. The first command installs the example skills for the current Windows user; use the POSIX alternative shown in the README on macOS/Linux.
+Use the repository root as the working directory. Before the demo, make sure `OPENROUTER_API_KEY` is set in the shell environment and set `GITHUB_USER=Zain-Arif2`. Keep the key out of source files. This script uses OpenRouter model `openrouter/google/gemma-4-26b-a4b-it:free` for chat, tool, and standup demos. The first command installs example skills for the current Windows user; use the POSIX alternative shown in the README on macOS/Linux.
 
 ## 0:00–0:25 — Rebrand
 
@@ -11,32 +11,33 @@ uv run friday --help
 
 These non-interactive CLI checks were run successfully: the version printed `OpenFriday, version 0.0.0+unknown` and help identified OpenFriday.
 
-Show the Friday command and persona. Mention that `jarvis` remains available as an alias and that the preset uses Ollama with `qwen3:4b`.
+Show the Friday command and persona. Mention that `jarvis` remains available as an alias. The local preset uses Ollama with `qwen3.5:0.8b`; this demo uses OpenRouter explicitly for the requests below.
 
 ## 0:25–1:10 — Skills
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.openjarvis\skills" | Out-Null; Copy-Item .\my_skills\*.toml "$HOME\.openjarvis\skills\"
 uv run friday skill list
-uv run friday ask --agent orchestrator --tools task_tracker "Add a task to review the Friday demo due 2027-01-15."
-uv run friday ask --agent orchestrator --tools task_tracker "List my tasks."
+$cloudModel = "openrouter/google/gemma-4-26b-a4b-it:free"
+uv run friday ask --cloud --model $cloudModel --agent orchestrator --tools task_tracker "Add a task to review the Friday demo due 2027-01-15."
+uv run friday ask --cloud --model $cloudModel --agent orchestrator --tools task_tracker "List my tasks."
 ```
 
-The copy command was run against an isolated temporary skill directory, not the real user directory; `friday skill list` showed both skills. The add task `ask` command succeeded with temporary task data and local `qwen3:4b`. The exact `List my tasks.` phrasing ran beyond several minutes without returning and was stopped; a shorter list request succeeded in an earlier check.
+The copy command was run against an isolated temporary skill directory, not the real user directory; `friday skill list` showed both skills. Earlier task-add and list checks used local `qwen3:4b`. The OpenRouter tool-call commands above are **not run** yet; verify them during the demo after the API key is available in the shell environment.
 
 Explain that skills are discoverable tool workflows, while `task_tracker` stores the task data locally.
 
 ## 1:10–2:00 — Standup agent
 
-Set `GITHUB_USER` before the recording, or provide your own GitHub username to the first request. This part needs Ollama and internet access to GitHub.
+Set `GITHUB_USER` before the recording, or provide your own GitHub username to the first request. This part needs OpenRouter access and internet access to GitHub.
 
 ```powershell
-uv run friday ask --agent orchestrator --tools github_repos "Which repositories are stale?"
-uv run friday ask --agent dev_standup --tools task_tracker,github_repos "standup"
-uv run friday standup --no-speak
+uv run friday ask --cloud --model $cloudModel --agent orchestrator --tools github_repos "Which repositories are stale?"
+uv run friday ask --cloud --model $cloudModel --agent dev_standup --tools task_tracker,github_repos "standup"
+uv run friday standup --no-speak --engine cloud --model $cloudModel
 ```
 
-The repository query, standup agent and `friday standup --no-speak` were run with `GITHUB_USER=Zain-Arif2`, internet access, and local `qwen3:4b`. The standup reported no open tasks and identified `watch-commerce-platform` as stale (148 days since push, 3 open issues).
+Earlier repository and standup checks used local `qwen3:4b`. The OpenRouter versions of these commands are **not run** in this verification because the key is not available in the execution shell. Do not claim the cloud demo succeeded until their real output is recorded.
 
 Point out the tasks and repo status being combined into a short briefing. The default `ask` mode does not automatically choose tools, so these commands pass both the agent and tool names.
 

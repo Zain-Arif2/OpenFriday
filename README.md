@@ -25,13 +25,13 @@ Install Python 3.11+, [uv](https://docs.astral.sh/uv/), and [Ollama](https://oll
 git clone --depth 1 --branch feature/openfriday https://github.com/Zain-Arif2/OpenFriday.git
 cd OpenFriday
 uv sync --extra speech
-ollama pull qwen3:4b
+ollama pull qwen3.5:0.8b
 uv run friday init --preset friday --force
 ```
 
-macOS and Linux users can run the same commands in a terminal. The clean-clone proof used `uv sync` (without the optional speech extra), then `uv run friday init --preset friday --force` and `uv run friday ask "hello"`. The speech extra is included above for voice support. Set `OPENJARVIS_HOME` and `OPENJARVIS_CONFIG` first if initialization should use an isolated config directory. The model must be available in Ollama; run `ollama pull qwen3:4b` if needed.
+macOS and Linux users can run the same commands in a terminal. The clean-clone proof used `uv sync` (without the optional speech extra), then `uv run friday init --preset friday --force` and `uv run friday ask "hello"`. The speech extra is included above for voice support. Set `OPENJARVIS_HOME` and `OPENJARVIS_CONFIG` first if initialization should use an isolated config directory. The model must be available in Ollama; run `ollama pull qwen3.5:0.8b` if needed.
 
-The preset selects Ollama, `qwen3:4b`, the orchestrator agent, and the built-in task and GitHub tools. Add `--extra dev` to install development tools too. For voice input, configure a working speech-to-text backend and microphone; speech output also needs a supported text-to-speech backend. The `speech` extra installs the local Faster Whisper STT dependencies. On Windows, use PowerShell for the commands above. On macOS/Linux, run them in a terminal. `uv run` works on both and keeps the project environment active for each command.
+The preset selects Ollama, `qwen3.5:0.8b`, the orchestrator agent, and the built-in task and GitHub tools. Add `--extra dev` to install development tools too. For voice input, configure a working speech-to-text backend and microphone; speech output also needs a supported text-to-speech backend. The `speech` extra installs the local Faster Whisper STT dependencies. On Windows, use PowerShell for the commands above. On macOS/Linux, run them in a terminal. `uv run` works on both and keeps the project environment active for each command.
 
 ## Configure
 
@@ -46,12 +46,23 @@ Set these environment variables when needed:
 
 The task list is stored in `tasks.json` under the configured OpenFriday data directory. GitHub requests use the GitHub API and need internet access.
 
+### OpenRouter cloud inference
+
+OpenFriday can use OpenRouter for one request or as the configured engine. Set `OPENROUTER_API_KEY` in the process environment before starting Friday; keep the key out of source files and commits. The free model below supports tool calls and may be rate-limited. In OpenFriday, prefix the OpenRouter model ID with `openrouter/`.
+
+```powershell
+$cloudModel = "openrouter/google/gemma-4-26b-a4b-it:free"
+uv run friday ask --engine cloud --model $cloudModel "hello in one line"
+uv run friday ask --cloud --model $cloudModel --agent orchestrator --tools calculator,think "What is 17*23?"
+uv run friday standup --no-speak --engine cloud --model $cloudModel
+```
+
 ## Try it
 
 One-shot local chat:
 
 ```sh
-uv run friday ask --model qwen3:4b "Hello, introduce yourself briefly."
+uv run friday ask --model qwen3.5:0.8b "Hello, introduce yourself briefly."
 ```
 
 Add or inspect tasks through the orchestrator:
@@ -61,7 +72,7 @@ uv run friday ask --agent orchestrator --tools task_tracker "Add a task to revie
 uv run friday ask --agent orchestrator --tools task_tracker "List my tasks."
 ```
 
-The clean-clone `hello` request and the calculator, task-tracker, and standup examples were run against local `qwen3:4b`. Task data is stored in the configured OpenFriday home directory.
+Earlier clean-clone and tool examples were run against local `qwen3:4b`. The Friday preset now uses `qwen3.5:0.8b`; task data is stored in the configured OpenFriday home directory.
 
 The README task-add command succeeded in an isolated temp home (`Task added: review the README ...`). The exact `List my tasks.` phrasing ran beyond several minutes without returning and was stopped; task listing did succeed in the shorter `list my tasks` check.
 
@@ -108,13 +119,13 @@ On macOS or Linux, use `mkdir -p ~/.openjarvis/skills && cp my_skills/*.toml ~/.
 Speak a one-shot answer or start hands-free listening:
 
 ```sh
-uv run friday ask --model qwen3:4b --speak "Say hello."
+uv run friday ask --model qwen3.5:0.8b --speak "Say hello."
 uv run friday listen --wake-word friday --agent orchestrator
 ```
 
 The spoken `ask --speak` and hands-free `listen` commands were not run with audio devices. `listen` needs a microphone and working STT/TTS backends.
 
-`uv run friday standup` (speech enabled), `uv run friday ask --speak ...`, and `uv run friday listen ...` are **not run** with real audio devices. `ollama pull qwen3:4b` was **not run** because `qwen3:4b` was already installed locally. `uv run friday gui` was not launched as a command in this step; the existing local GUI was opened in Chrome and checked with Playwright.
+`uv run friday standup` (speech enabled), `uv run friday ask --speak ...`, and `uv run friday listen ...` are **not run** with real audio devices. `ollama pull qwen3.5:0.8b` and `uv run friday ask "Hello, introduce yourself briefly."` both succeeded with the new local model. `uv run friday gui` was not launched as a command in this step; the existing local GUI was opened in Chrome and checked with Playwright.
 
 Say “Friday, what time is it?” to ask a question. Say “Friday” alone to hear “Yes?” before the next request. Say “Friday, stop listening” or “Friday, goodbye” to exit. To try the GUI, install Node.js 22+, run `npm ci` in `frontend/`, then run `uv run friday gui` from the repository root.
 
