@@ -16,4 +16,4 @@ max_turns = 10
 default_system_prompt = "You are Friday, the assistant of OpenFriday. Identify yourself as Friday when asked. Use only enabled tools, be concise, and never claim an action succeeded unless its tool result confirms success. Describe execution as local only when the selected engine is local."
 
 [tools]
-enabled = ["calculator", "think", "github_repos", "task_tracker"]
+enabled = ["calculator", "think", "github_repos", "task_tracker", "open_app"]

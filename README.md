@@ -16,6 +16,13 @@ OpenFriday is a personal assistant built on the OpenJarvis framework. It runs lo
 | Spoken `ask` answers | `friday ask --speak` reads a one-shot answer aloud using the existing speech stack. |
 | `friday standup` | Runs `dev_standup` and speaks the briefing; `--no-speak` prints it only. |
 | Scheduled standup | Uses the built-in scheduler to run the standup on weekdays at 09:00 in the selected IANA timezone. |
+| `open_app` tool | Opens six allowlisted Windows apps, safe web URLs, and existing folders under the configured working directory. |
+
+## Desktop control
+
+The Friday preset enables `open_app`. It currently opens Chrome, Edge, Notepad, Calculator, VS Code, and Explorer by fixed aliases, accepts `http`/`https` URLs and bare domains (including the `gmail` alias), and opens existing folders under `C:\Users\pc\working`. App launches use a fixed executable name and an argument list without a shell. Folder opening resolves the path and rejects traversal, network paths, and locations outside the configured allowlist. Non-Windows systems return an unsupported-platform result.
+
+Friday can use this tool in normal assistant and voice conversations when the model selects it. Deterministic phrase shortcuts before the model are not implemented yet. File opening, folder creation, discovery of arbitrary installed apps, persistent app trust, and app approval prompts are also not implemented yet. No shell command execution, file deletion, moving, renaming, or editing is provided by this tool.
 
 ## Install
 
