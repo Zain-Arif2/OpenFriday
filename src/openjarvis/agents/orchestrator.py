@@ -418,6 +418,12 @@ class OrchestratorAgent(ToolUsingAgent):
         context: Optional[AgentContext] = None,
         **kwargs: Any,
     ) -> AgentResult:
+        github_result = self._answer_github_repository_query(input)
+        if github_result is not None:
+            self._emit_turn_start(input)
+            self._emit_turn_end(turns=1, content_length=len(github_result.content))
+            return github_result
+
         self._emit_turn_start(input)
 
         # Build initial messages
@@ -609,6 +615,43 @@ class OrchestratorAgent(ToolUsingAgent):
                 "total_tokens": total_prompt_tokens + total_completion_tokens,
             },
         )
+
+    def _answer_github_repository_query(self, input: str) -> Optional[AgentResult]:
+        """Return live GitHub data directly for explicit repository status asks.
+
+        Small local models can answer these questions without calling an
+        available tool. A direct lookup keeps the response factual and avoids
+        an unnecessary model round-trip.
+        """
+        if not re.search(r"\b(?:repos?|repositories)\b", input, re.IGNORECASE):
+            return None
+        if not re.search(
+            r"\b(?:my|stale|recent|pushed|which|list|show)\b", input, re.I
+        ):
+            return None
+        if not any(tool.spec.name == "github_repos" for tool in self._tools):
+            return None
+
+        call = ToolCall(
+            id="github-repositories-query",
+            name="github_repos",
+            arguments='{"username":""}',
+        )
+        denial = self._check_tool_allowed(call)
+        result = denial or self._executor.execute(call)
+        if not result.success:
+            return AgentResult(content=result.content, tool_results=[result], turns=1)
+
+        lines = [line.strip() for line in result.content.splitlines() if line.strip()]
+        if re.search(r"\bstale\b", input, re.IGNORECASE):
+            lines = [line for line in lines if "[STALE]" in line]
+            if not lines:
+                content = "No stale repositories found in the GitHub results."
+            else:
+                content = "Stale repositories: " + "; ".join(lines)
+        else:
+            content = "GitHub repositories: " + "; ".join(lines)
+        return AgentResult(content=content, tool_results=[result], turns=1)
 
 
 __all__ = ["OrchestratorAgent"]

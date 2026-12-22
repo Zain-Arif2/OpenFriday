@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import json
+from datetime import date
 from typing import Any
 from unittest.mock import MagicMock
 
 from openjarvis.agents._stubs import AgentResult
-from openjarvis.agents.dev_standup import DevStandupAgent
+from openjarvis.agents.dev_standup import (
+    DevStandupAgent,
+    _deterministic_standup,
+    _model_answer_is_grounded,
+    _parse_data,
+)
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
@@ -33,16 +40,20 @@ def _tool(name: str, content: str, success: bool = True) -> _StubTool:
 def _agent(*tools: BaseTool) -> tuple[DevStandupAgent, MagicMock]:
     engine = MagicMock()
     engine.generate.return_value = {
-        "content": "Three priorities. Old repo needs a release. Keep going!",
+        "content": "Tasks: nothing to report.\nRepositories: nothing to report.",
         "usage": {},
     }
     return DevStandupAgent(engine, "stub-model", tools=list(tools)), engine
 
 
-def test_dev_standup_uses_both_tool_outputs_in_one_model_call() -> None:
+def test_dev_standup_uses_compact_data_block_and_zero_temperature() -> None:
     agent, engine = _agent(
-        _tool("task_tracker", "task output: Ship the patch"),
-        _tool("github_repos", "repo output: OldRepo is stale"),
+        _tool("task_tracker", "aabbccdd: Ship the patch (due 2027-01-15)"),
+        _tool(
+            "github_repos",
+            "OldRepo: 45d since push, 2 stars, 1 open issues [STALE], "
+            "pushed_at=2026-11-07",
+        ),
     )
     result = agent.run("standup")
 
@@ -50,10 +61,16 @@ def test_dev_standup_uses_both_tool_outputs_in_one_model_call() -> None:
     assert result.turns == 1
     assert engine.generate.call_count == 1
     prompt = "\n".join(message.text for message in engine.generate.call_args.args[0])
-    assert "final user-facing developer standup" in prompt
-    assert "do not explain your reasoning" in prompt
+    assert "ONLY the JSON DATA" in prompt
     assert "Ship the patch" in prompt
-    assert "OldRepo is stale" in prompt
+    assert "OldRepo" in prompt
+    data = json.loads(prompt.rsplit("\nDATA ", 1)[1])
+    assert (
+        data["tasks"][0]["days_until_due"]
+        == (date.fromisoformat("2027-01-15") - date.today()).days
+    )
+    assert engine.generate.call_args.kwargs["temperature"] == 0.0
+    assert engine.generate.call_args.kwargs["max_tokens"] <= 128
 
 
 def test_dev_standup_returns_result_when_github_fails() -> None:
@@ -64,7 +81,7 @@ def test_dev_standup_returns_result_when_github_fails() -> None:
     result = agent.run("standup")
     prompt = "\n".join(message.text for message in engine.generate.call_args.args[0])
     assert "task_tracker unavailable" not in prompt
-    assert "github_repos unavailable" in prompt
+    assert '"repo_error":"HTTP 403"' in prompt
     assert result.content
 
 
@@ -75,8 +92,8 @@ def test_dev_standup_returns_result_when_tasks_fail() -> None:
     )
     result = agent.run("standup")
     prompt = "\n".join(message.text for message in engine.generate.call_args.args[0])
-    assert "task_tracker unavailable" in prompt
-    assert "OldRepo is stale" in prompt
+    assert '"task_error":"corrupt task file"' in prompt
+    assert '"repositories":[]' in prompt
     assert result.content
 
 
@@ -107,10 +124,90 @@ def test_dev_standup_falls_back_when_model_returns_reasoning() -> None:
     result = agent.run("standup")
 
     assert "We are given" not in result.content
-    assert "No open tasks are tracked" in result.content
-    assert "OpenFriday needs attention" in result.content
-    assert "45 days ago" in result.content
-    assert engine.generate.call_args.kwargs["max_tokens"] <= 256
+    assert "Tasks: nothing to report." in result.content
+    assert "OpenFriday" in result.content
+    assert "last pushed" in result.content
+    assert engine.generate.call_args.kwargs["max_tokens"] <= 128
+
+
+def test_invented_repository_is_rejected_for_deterministic_data_template() -> None:
+    agent, engine = _agent(
+        _tool("task_tracker", "aabbccdd: Review README (due 2027-01-15)"),
+        _tool(
+            "github_repos",
+            "ActualRepo: 45d since push, 2 stars, 1 open issues [STALE], "
+            "pushed_at=2026-11-07",
+        ),
+    )
+    engine.generate.return_value["content"] = (
+        "Tasks: aabbccdd due tomorrow.\nRepositories: Voxly needs attention."
+    )
+
+    result = agent.run("standup")
+
+    assert "ActualRepo" in result.content
+    assert "Voxly" not in result.content
+    assert "2027-01-15" in result.content
+    assert "tomorrow" not in result.content.lower()
+
+
+def test_parse_data_computes_days_and_template_uses_only_source_entities() -> None:
+    data = _parse_data(
+        "aabbccdd: Review README (due 2027-01-15)",
+        "ActualRepo: 31d since push, 2 stars, 1 open issues [STALE], "
+        "pushed_at=2026-12-01",
+        date(2027, 1, 10),
+    )
+    output = _deterministic_standup(data)
+
+    assert data["tasks"][0]["days_until_due"] == 5
+    assert "aabbccdd Review README" in output
+    assert "2027-01-15 (5 days from today)" in output
+    assert "ActualRepo" in output
+    assert "2026-12-01" in output
+    assert _model_answer_is_grounded(output, data)
+
+
+def test_dev_standup_prioritizes_stale_repositories_in_compact_data() -> None:
+    agent, engine = _agent(
+        _tool("task_tracker", "No open tasks."),
+        _tool(
+            "github_repos",
+            "Fresh: 2d since push, 1 stars, 0 open issues, pushed_at=2027-01-08\n"
+            "OldOne: 40d since push, 0 stars, 1 open issues [STALE], "
+            "pushed_at=2026-12-01\n"
+            "OldTwo: 50d since push, 0 stars, 0 open issues [STALE], "
+            "pushed_at=2026-11-21\n"
+            "OldThree: 60d since push, 0 stars, 0 open issues [STALE], "
+            "pushed_at=2026-11-11\n"
+            "OldFour: 70d since push, 0 stars, 0 open issues [STALE], "
+            "pushed_at=2026-11-01",
+        ),
+    )
+
+    agent.run("standup")
+    prompt = "\n".join(message.text for message in engine.generate.call_args.args[0])
+    data = json.loads(prompt.rsplit("\nDATA ", 1)[1])
+
+    assert [repo["name"] for repo in data["repositories"]] == [
+        "OldOne",
+        "OldTwo",
+        "OldThree",
+    ]
+
+
+def test_failed_github_still_reports_tasks_and_failure_plainly() -> None:
+    agent, engine = _agent(
+        _tool("task_tracker", "aabbccdd: Review README (due 2027-01-15)"),
+        _tool("github_repos", "HTTP 403", success=False),
+    )
+    engine.generate.side_effect = TimeoutError("model timed out")
+
+    result = agent.run("standup")
+
+    assert "aabbccdd Review README" in result.content
+    assert "Repositories: unavailable" in result.content
+    assert "HTTP 403" in result.content
 
 
 def test_dev_standup_is_registered() -> None:

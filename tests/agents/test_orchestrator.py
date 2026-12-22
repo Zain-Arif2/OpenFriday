@@ -65,6 +65,34 @@ class _ThinkStub(BaseTool):
         )
 
 
+class _GitHubReposStub(BaseTool):
+    tool_id = "github_repos"
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="github_repos",
+            description="GitHub repositories, defaulting username from GITHUB_USER.",
+            parameters={
+                "type": "object",
+                "properties": {"username": {"type": "string"}},
+            },
+        )
+
+    def execute(self, **params) -> ToolResult:
+        assert params == {"username": ""}
+        return ToolResult(
+            tool_name=self.tool_id,
+            content=(
+                "Fresh: 2d since push, 0 stars, 0 open issues, "
+                "pushed_at=2026-12-21\n"
+                "OldRepo: 45d since push, 0 stars, 1 open issues [STALE], "
+                "pushed_at=2026-11-08"
+            ),
+            success=True,
+        )
+
+
 def _make_engine_no_tools(content: str = "Final answer.") -> MagicMock:
     """Engine that never returns tool calls."""
     engine = MagicMock()
@@ -76,6 +104,19 @@ def _make_engine_no_tools(content: str = "Final answer.") -> MagicMock:
         "finish_reason": "stop",
     }
     return engine
+
+
+def test_orchestrator_uses_github_tool_for_stale_repository_query() -> None:
+    engine = _make_engine_no_tools("I need a username.")
+    github = _GitHubReposStub()
+    agent = OrchestratorAgent(engine, "test-model", tools=[github])
+
+    result = agent.run("Which of my repositories are stale?")
+
+    assert "OldRepo" in result.content
+    assert "Fresh" not in result.content
+    assert len(result.tool_results) == 1
+    assert engine.generate.call_count == 0
 
 
 def _make_engine_with_tool_call(

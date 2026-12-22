@@ -47,6 +47,36 @@ def test_github_repos_requires_username(monkeypatch) -> None:
     assert "GITHUB_USER" in result.content
 
 
+def test_github_repos_empty_username_uses_github_user(monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_USER", "octocat")
+    response = MagicMock()
+    response.json.return_value = [_repository("fresh", 2)]
+
+    with patch("openjarvis.tools.github_repos.httpx.get", return_value=response) as get:
+        result = GitHubReposTool().execute(username="")
+
+    assert result.success
+    assert get.call_args.args[0] == "https://api.github.com/users/octocat/repos"
+
+
+def test_github_repos_output_includes_push_date(monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_USER", "octocat")
+    response = MagicMock()
+    pushed = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    response.json.return_value = [
+        {
+            "name": "repo",
+            "pushed_at": pushed.isoformat(),
+            "stargazers_count": 0,
+            "open_issues_count": 0,
+        }
+    ]
+    with patch("openjarvis.tools.github_repos.httpx.get", return_value=response):
+        result = GitHubReposTool().execute()
+    assert result.success
+    assert "pushed_at=2026-12-01" in result.content
+
+
 @pytest.mark.parametrize("status", [403, 404])
 def test_github_repos_reports_http_errors(monkeypatch, status: int) -> None:
     monkeypatch.setenv("GITHUB_USER", "octocat")

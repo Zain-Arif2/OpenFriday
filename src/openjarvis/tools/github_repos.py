@@ -25,13 +25,21 @@ class GitHubReposTool(BaseTool):
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="github_repos",
-            description="List a GitHub user's recently pushed repositories.",
+            description=(
+                "List a GitHub user's recently pushed repositories. The username "
+                "parameter is optional; when omitted or empty, use the "
+                "GITHUB_USER environment variable. Call this tool for requests "
+                "about the user's repositories or stale repositories."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
                     "username": {
                         "type": "string",
-                        "description": "GitHub username; defaults to GITHUB_USER.",
+                        "description": (
+                            "Optional GitHub username. Omit or use an empty string "
+                            "to use the GITHUB_USER environment variable."
+                        ),
                     },
                     "limit": {
                         "type": "integer",
@@ -108,7 +116,8 @@ class GitHubReposTool(BaseTool):
                 issues = int(repository.get("open_issues_count") or 0)
                 lines.append(
                     f"{name}: {days_since_push}d since push, {stars} stars, "
-                    f"{issues} open issues{stale}"
+                    f"{issues} open issues{stale}, "
+                    f"pushed_at={pushed.astimezone(timezone.utc).date().isoformat()}"
                 )
 
             if not lines:
