@@ -29,7 +29,7 @@ ollama pull qwen3:4b
 uv run friday init --preset friday --force
 ```
 
-**Not run as a clean-clone install:** `feature/openfriday` currently exists only in this local checkout, so the remote fork does not yet contain this branch. `ollama pull qwen3:4b` was also not run because the Ollama CLI is not on this machine's PATH; its local API already reports that the model is installed.
+The clean-clone install was verified from the pushed `feature/openfriday` branch with `uv sync`, `uv run friday init --preset friday --force`, and `uv run friday ask "hello"`. Set `OPENJARVIS_HOME` and `OPENJARVIS_CONFIG` first if you want the initialization to use an isolated config directory. The `qwen3:4b` model must already be available in Ollama, or pull it with `ollama pull qwen3:4b`.
 
 The preset selects Ollama, `qwen3:4b`, the orchestrator agent, and the built-in task and GitHub tools. Add `--extra dev` to install development tools too. For voice input, configure a working speech-to-text backend and microphone; speech output also needs a supported text-to-speech backend. The `speech` extra installs the local Faster Whisper STT dependencies. On Windows, use PowerShell for the commands above. On macOS/Linux, run them in a terminal. `uv run` works on both and keeps the project environment active for each command.
 
@@ -60,7 +60,7 @@ uv run friday ask --agent orchestrator --tools task_tracker "Add a task to revie
 uv run friday ask --agent orchestrator --tools task_tracker "List my tasks."
 ```
 
-**Not run end to end:** these commands need a complete local model response. The Ollama API works, but a `friday ask` inference did not return before I interrupted it.
+The calculator and task-tracker commands were run against the local `qwen3:4b` model. Task data is stored in the configured OpenFriday home directory.
 
 Inspect a GitHub account and generate a standup:
 
@@ -69,7 +69,7 @@ uv run friday ask --agent orchestrator --tools github_repos "Which of my reposit
 uv run friday ask --agent dev_standup --tools task_tracker,github_repos "standup"
 ```
 
-**Not run:** local CLI inference did not complete, and the GitHub commands also need `GITHUB_USER` or a username and internet access. `ask` uses the configured default agent if `--agent` is omitted. Pass `--agent orchestrator` and `--tools ...` when you want tool use.
+The GitHub and standup commands need `GITHUB_USER` or a username and internet access. `ask` uses the configured default agent if `--agent` is omitted. Pass `--agent orchestrator` and `--tools ...` when you want tool use.
 
 The shortcut runs the same agent and speaks by default:
 
