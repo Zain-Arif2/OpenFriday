@@ -24,6 +24,7 @@ from openjarvis.engine import (
     EngineConnectionError,
     EngineContextLengthError,
     EngineOutOfMemoryError,
+    EngineProviderError,
     discover_engines,
     discover_models,
     get_engine,
@@ -864,6 +865,12 @@ def ask(
     print_banner(quiet=quiet)
     console = Console(stderr=True)
     query_text = " ".join(query)
+    if model_name is not None and not model_name.strip():
+        console.print("[red]Please pass a model id with --model.[/red]")
+        sys.exit(1)
+    if agent_name is not None and not agent_name.strip():
+        console.print("[red]Please pass an agent id with --agent.[/red]")
+        sys.exit(1)
 
     # Vision: collect base64 images from --image files and/or --screen.
     image_b64: list[str] = []
@@ -1157,6 +1164,9 @@ def ask(
         except EngineOutOfMemoryError as exc:
             console.print(f"[red]{exc}[/red]")
             sys.exit(1)
+        except EngineProviderError as exc:
+            console.print(f"[red]{exc}[/red]")
+            sys.exit(1)
         except EngineConnectionError as exc:
             console.print(f"[red]Engine error:[/red] {exc}")
             console.print(hint_no_engine())
@@ -1264,6 +1274,9 @@ def ask(
         console.print(f"[red]{exc}[/red]")
         sys.exit(1)
     except EngineOutOfMemoryError as exc:
+        console.print(f"[red]{exc}[/red]")
+        sys.exit(1)
+    except EngineProviderError as exc:
         console.print(f"[red]{exc}[/red]")
         sys.exit(1)
     except EngineConnectionError as exc:

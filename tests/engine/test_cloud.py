@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx
+import openai
 import pytest
 
 from openjarvis.core.registry import EngineRegistry
 from openjarvis.core.types import Message, Role
-from openjarvis.engine._base import EngineConnectionError
+from openjarvis.engine._base import EngineConnectionError, EngineProviderError
 from openjarvis.engine.cloud import (
     CloudEngine,
     _is_codex_model,
     _is_deepseek_model,
     _is_openai_model,
     _is_openrouter_model,
+    _normalize_openrouter_model,
     estimate_cost,
 )
 from tests.engine.conftest import CLOUD_KEY_ENV_VARS
@@ -722,6 +726,7 @@ class TestOpenRouterToolForwarding:
 
         # tools / tool_choice are forwarded to the API call
         sent = fake_client.chat.completions.create.call_args.kwargs
+        assert sent["model"] == "openai/gpt-4o"
         assert sent["tools"] == tools
         assert sent["tool_choice"] == "auto"
 
@@ -731,6 +736,105 @@ class TestOpenRouterToolForwarding:
         # tc["name"] / tc["arguments"]).
         assert result["tool_calls"][0]["name"] == "get_weather"
         assert result["tool_calls"][0]["arguments"] == '{"city": "NYC"}'
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("openrouter/auto", "openrouter/auto"),
+        ("openrouter/google/gemma-4:free", "google/gemma-4:free"),
+        (
+            "openrouter/openrouter/google/gemma-4:free",
+            "google/gemma-4:free",
+        ),
+        ("google/gemma-4:free", "google/gemma-4:free"),
+    ],
+)
+def test_normalize_openrouter_model(model: str, expected: str) -> None:
+    assert _normalize_openrouter_model(model) == expected
+
+
+def test_normalize_openrouter_model_rejects_empty_id() -> None:
+    with pytest.raises(ValueError, match="Please pass a model id"):
+        _normalize_openrouter_model("  ")
+
+
+def test_generate_openrouter_auto_keeps_router_model_id() -> None:
+    response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="ok"), finish_reason="stop"
+            )
+        ],
+        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+        model="google/gemma-4-26b-a4b-it:free",
+    )
+    client = mock.MagicMock()
+    client.chat.completions.create.return_value = response
+    engine = CloudEngine()
+    engine._openrouter_client = client
+
+    engine.generate(
+        [Message(role=Role.USER, content="Hello")],
+        model="openrouter/auto",
+    )
+
+    assert client.chat.completions.create.call_args.kwargs["model"] == "openrouter/auto"
+
+
+def test_openrouter_bad_request_shows_safe_provider_message(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    body = {
+        "error": {
+            "message": "The selected model is temporarily unavailable.",
+            "metadata": {
+                "provider_name": "Google AI Studio",
+                "debug": "Authorization: Bearer synthetic-canary",
+            },
+        }
+    }
+    response = httpx.Response(
+        400,
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+        json=body,
+    )
+    error = openai.BadRequestError("HTTP 400", response=response, body=body)
+    client = mock.MagicMock()
+    client.chat.completions.create.side_effect = error
+    engine = CloudEngine()
+    engine._openrouter_client = client
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(EngineProviderError) as raised:
+        engine.generate(
+            [Message(role=Role.USER, content="Hello")],
+            model="openrouter/google/gemma-4-26b-a4b-it:free",
+        )
+
+    message = str(raised.value)
+    assert "OpenRouter rejected the request (400)" in message
+    assert "The selected model is temporarily unavailable." in message
+    assert "Model: openrouter/google/gemma-4-26b-a4b-it:free" in message
+    assert "Traceback" not in message
+    assert "synthetic-canary" not in message
+    assert "synthetic-canary" not in caplog.text
+    assert "Google AI Studio" in caplog.text
+
+
+def test_openrouter_unsupported_temperature_retry_stops_after_one_retry() -> None:
+    from openjarvis.engine.cloud import _chat_completion_with_temperature_retry
+
+    error = Exception("Unsupported parameter: temperature is not supported")
+    client = mock.MagicMock()
+    client.chat.completions.create.side_effect = [error, error]
+    kwargs = {"model": "openrouter/google/gemma:free", "temperature": 0.7}
+
+    with pytest.raises(Exception, match="Unsupported parameter"):
+        _chat_completion_with_temperature_retry(client, kwargs)
+
+    assert client.chat.completions.create.call_count == 2
+    assert "temperature" in client.chat.completions.create.call_args_list[0].kwargs
+    assert "temperature" not in client.chat.completions.create.call_args_list[1].kwargs
 
 
 class TestOpenAICompatGatewayToolCallShape:

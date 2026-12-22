@@ -8,10 +8,12 @@ import logging
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from click.testing import CliRunner
 
 from openjarvis.cli import cli
 from openjarvis.core.config import JarvisConfig
+from openjarvis.engine._base import EngineProviderError
 
 # Import the actual module (not the Click command attribute)
 _ask_mod = importlib.import_module("openjarvis.cli.ask")
@@ -31,7 +33,9 @@ def _mock_engine_response():
     }
 
 
-def _patch_ask(monkeypatch, tmp_path, *, engine_result=None, no_engine=False):
+def _patch_ask(
+    monkeypatch, tmp_path, *, engine_result=None, engine_error=None, no_engine=False
+):
     """Set up common mocks for ask tests."""
     # Re-register SimpleAgent after the autouse `_clean_registries` conftest
     # fixture clears it. ``JarvisConfig().agent.default_agent`` defaults to
@@ -55,6 +59,8 @@ def _patch_ask(monkeypatch, tmp_path, *, engine_result=None, no_engine=False):
         fake_engine.engine_id = "mock"
         fake_engine.health.return_value = True
         fake_engine.generate.return_value = engine_result or _mock_engine_response()
+        if engine_error is not None:
+            fake_engine.generate.side_effect = engine_error
         fake_engine.list_models.return_value = ["test-model"]
         monkeypatch.setattr(
             _ask_mod,
@@ -96,6 +102,38 @@ class TestAskCommand:
         _patch_ask(monkeypatch, tmp_path)
         result = CliRunner().invoke(cli, ["ask", "-m", "custom-model", "Hello"])
         assert result.exit_code == 0
+
+    def test_openrouter_provider_error_is_friendly_and_has_no_traceback(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        _patch_ask(
+            monkeypatch,
+            tmp_path,
+            engine_error=EngineProviderError(
+                "OpenRouter rejected the request (400): model unavailable. "
+                "Model: openrouter/google/gemma:free."
+            ),
+        )
+        result = CliRunner().invoke(cli, ["ask", "--agent", "simple", "Hello"])
+        assert result.exit_code == 1
+        assert "OpenRouter rejected the request (400)" in result.output
+        assert "Traceback" not in result.output
+        assert "ollama serve" not in result.output
+
+    @pytest.mark.parametrize(
+        ("option", "message"),
+        [
+            ("--model=", "Please pass a model id with --model."),
+            ("--agent=", "Please pass an agent id with --agent."),
+        ],
+    )
+    def test_empty_model_or_agent_exits_friendly(
+        self, option: str, message: str
+    ) -> None:
+        result = CliRunner().invoke(cli, ["ask", option, "Hello"])
+        assert result.exit_code == 1
+        assert message in result.output
+        assert "Traceback" not in result.output
 
     def test_json_output(self, monkeypatch, tmp_path: Path) -> None:
         _patch_ask(monkeypatch, tmp_path)

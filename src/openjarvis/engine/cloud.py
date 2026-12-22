@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -19,6 +20,7 @@ from openjarvis.core.registry import EngineRegistry
 from openjarvis.core.types import Message
 from openjarvis.engine._base import (
     EngineConnectionError,
+    EngineProviderError,
     InferenceEngine,
     messages_to_dicts,
 )
@@ -269,6 +271,91 @@ def _chat_completion_with_temperature_retry(
             create_kwargs.pop("temperature", None)
             return client.chat.completions.create(**create_kwargs)
         raise
+
+
+def _normalize_openrouter_model(model: str) -> str:
+    """Convert OpenFriday's router-prefixed model ID to the API model ID."""
+    normalized = model.strip()
+    if not normalized:
+        raise ValueError("Please pass a model id with --model.")
+    while normalized.startswith("openrouter/openrouter/"):
+        normalized = normalized.removeprefix("openrouter/")
+    if normalized == "openrouter/auto":
+        return normalized
+    return normalized.removeprefix("openrouter/")
+
+
+def _safe_openrouter_detail(value: Any) -> str:
+    """Stringify provider error detail without exposing credentials."""
+    if isinstance(value, (dict, list)):
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    else:
+        text = str(value)
+    openrouter_prefix = "sk" + "-or-"
+    text = re.sub(
+        rf"(?i){re.escape(openrouter_prefix)}[A-Za-z0-9_-]+", "[REDACTED]", text
+    )
+    text = re.sub(
+        r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s,;]+",
+        r"\1[REDACTED]",
+        text,
+    )
+    text = re.sub(r"(?i)\bbearer\s+[^\s,;]+", "Bearer [REDACTED]", text)
+    return text[:2000]
+
+
+def _openrouter_api_status_error(exc: Exception) -> bool:
+    """Recognize OpenAI SDK status errors without requiring it at import time."""
+    try:
+        import openai
+    except ImportError:
+        return False
+    return isinstance(exc, openai.APIStatusError)
+
+
+def _openrouter_error_fields(exc: Exception) -> tuple[int | None, str, Any]:
+    """Read structured `error.message` and `error.metadata` from an SDK error."""
+    response = getattr(exc, "response", None)
+    status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+    body = getattr(exc, "body", None)
+    if not isinstance(body, dict) and response is not None:
+        try:
+            body = response.json()
+        except Exception:
+            body = None
+
+    error = body.get("error", body) if isinstance(body, dict) else {}
+    message = error.get("message") if isinstance(error, dict) else None
+    metadata = error.get("metadata") if isinstance(error, dict) else None
+    safe_message = (
+        _safe_openrouter_detail(message) if message else "Request was rejected."
+    )
+    safe_metadata = _safe_openrouter_detail(metadata) if metadata is not None else ""
+    return status, safe_message, safe_metadata
+
+
+def _openrouter_chat_completion(
+    client: Any, create_kwargs: Dict[str, Any], *, model: str
+) -> Any:
+    """Call OpenRouter and translate structured API errors into safe messages."""
+    try:
+        return _chat_completion_with_temperature_retry(client, create_kwargs)
+    except Exception as exc:
+        if not _openrouter_api_status_error(exc):
+            raise
+        status, message, metadata = _openrouter_error_fields(exc)
+        status_text = str(status) if status is not None else "HTTP error"
+        logger.debug(
+            "OpenRouter rejected request: status=%s model=%s message=%s metadata=%s",
+            status_text,
+            model,
+            message,
+            metadata,
+        )
+        raise EngineProviderError(
+            f"OpenRouter rejected the request ({status_text}): {message}. "
+            f"Model: {model}."
+        ) from None
 
 
 def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:
@@ -1042,8 +1129,10 @@ class CloudEngine(InferenceEngine):
             raise EngineConnectionError(
                 "OpenRouter client not available — set OPENROUTER_API_KEY"
             )
-        # Strip the "openrouter/" prefix to get the actual model ID
-        actual_model = model.removeprefix("openrouter/")
+        try:
+            actual_model = _normalize_openrouter_model(model)
+        except ValueError as exc:
+            raise EngineProviderError(str(exc)) from None
         kwargs.pop("response_format", None)
         create_kwargs: Dict[str, Any] = {
             "model": actual_model,
@@ -1059,8 +1148,8 @@ class CloudEngine(InferenceEngine):
         if tool_choice is not None:
             create_kwargs["tool_choice"] = tool_choice
         t0 = time.monotonic()
-        resp = _chat_completion_with_temperature_retry(
-            self._openrouter_client, create_kwargs
+        resp = _openrouter_chat_completion(
+            self._openrouter_client, create_kwargs, model=model
         )
         elapsed = time.monotonic() - t0
         choice = _first_choice_or_raise(resp, provider="OpenRouter", model=actual_model)
@@ -1656,7 +1745,10 @@ class CloudEngine(InferenceEngine):
     ) -> AsyncIterator[str]:
         if self._openrouter_client is None:
             raise EngineConnectionError("OpenRouter client not available")
-        actual_model = model.removeprefix("openrouter/")
+        try:
+            actual_model = _normalize_openrouter_model(model)
+        except ValueError as exc:
+            raise EngineProviderError(str(exc)) from None
         create_kwargs: Dict[str, Any] = {
             "model": actual_model,
             "messages": messages_to_dicts(messages),
@@ -1671,8 +1763,8 @@ class CloudEngine(InferenceEngine):
         tool_choice = kwargs.pop("tool_choice", None)
         if tool_choice is not None:
             create_kwargs["tool_choice"] = tool_choice
-        resp = _chat_completion_with_temperature_retry(
-            self._openrouter_client, create_kwargs
+        resp = _openrouter_chat_completion(
+            self._openrouter_client, create_kwargs, model=model
         )
         for chunk in resp:
             delta = chunk.choices[0].delta if chunk.choices else None
@@ -1797,7 +1889,10 @@ class CloudEngine(InferenceEngine):
             client = self._openrouter_client
             if client is None:
                 raise EngineConnectionError("OpenRouter client not available")
-            actual_model = model.removeprefix("openrouter/")
+            try:
+                actual_model = _normalize_openrouter_model(model)
+            except ValueError as exc:
+                raise EngineProviderError(str(exc)) from None
             create_kwargs: Dict[str, Any] = {
                 "model": actual_model,
                 "messages": messages_to_dicts(messages),
@@ -1857,7 +1952,10 @@ class CloudEngine(InferenceEngine):
             }
             if not _is_openai_reasoning_model(model):
                 create_kwargs["temperature"] = temperature
-        resp = _chat_completion_with_temperature_retry(client, create_kwargs)
+        if _is_openrouter_model(model):
+            resp = _openrouter_chat_completion(client, create_kwargs, model=model)
+        else:
+            resp = _chat_completion_with_temperature_retry(client, create_kwargs)
         for chunk in resp:
             choice = chunk.choices[0] if chunk.choices else None
             if not choice:

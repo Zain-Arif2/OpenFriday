@@ -13,6 +13,10 @@ class EngineConnectionError(Exception):
     """Raised when an engine is unreachable."""
 
 
+class EngineProviderError(EngineConnectionError):
+    """A provider received a request but rejected its model or parameters."""
+
+
 class EngineContextLengthError(EngineConnectionError):
     """The prompt exceeds the served model's maximum context window.
 

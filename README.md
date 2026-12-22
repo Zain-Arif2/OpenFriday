@@ -57,6 +57,14 @@ uv run friday ask --cloud --model $cloudModel --agent orchestrator --tools calcu
 uv run friday standup --no-speak --engine cloud --model $cloudModel
 ```
 
+### Troubleshooting OpenRouter
+
+A 400 response usually means the model ID is wrong or unavailable, or the provider rejected a request parameter. Copy the current ID exactly from [OpenRouter Models](https://openrouter.ai/models), and type it directly in the command while debugging instead of relying on a PowerShell variable. Set the environment variable named `OPENROUTER_API_KEY` in the same terminal that runs Friday; set it again in a new terminal. Keep the key out of `cloud.py`, logs, and command history. Friday shows the provider's error message and model ID without printing credentials; provider metadata is available only in debug logs.
+
+```powershell
+uv run friday ask --engine cloud --model "openrouter/google/gemma-4-26b-a4b-it:free" "hello in one line"
+```
+
 ## Try it
 
 One-shot local chat:
