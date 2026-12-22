@@ -9,7 +9,7 @@ uv run friday --version
 uv run friday --help
 ```
 
-These non-interactive CLI checks were run successfully.
+These non-interactive CLI checks were run successfully: the version printed `OpenFriday, version 0.0.0+unknown` and help identified OpenFriday.
 
 Show the Friday command and persona. Mention that `jarvis` remains available as an alias and that the preset uses Ollama with `qwen3:4b`.
 
@@ -22,7 +22,7 @@ uv run friday ask --agent orchestrator --tools task_tracker "Add a task to revie
 uv run friday ask --agent orchestrator --tools task_tracker "List my tasks."
 ```
 
-**Not run:** the copy command writes to the user's real skill directory, and the two `ask` commands require local model inference. The skill list was checked in a temporary home; local Ollama API inference worked, but the OpenFriday CLI inference did not finish.
+The copy command was run against an isolated temporary skill directory, not the real user directory; `friday skill list` showed both skills. The add task `ask` command succeeded with temporary task data and local `qwen3:4b`. The exact `List my tasks.` phrasing ran beyond several minutes without returning and was stopped; a shorter list request succeeded in an earlier check.
 
 Explain that skills are discoverable tool workflows, while `task_tracker` stores the task data locally.
 
@@ -36,7 +36,7 @@ uv run friday ask --agent dev_standup --tools task_tracker,github_repos "standup
 uv run friday standup --no-speak
 ```
 
-**Not run:** these commands require local inference and a GitHub username plus network access. CLI inference did not finish, and no GitHub account was configured for this run. The shortcut was covered by a stub-engine CLI test.
+The repository query, standup agent and `friday standup --no-speak` were run with `GITHUB_USER=Zain-Arif2`, internet access, and local `qwen3:4b`. The standup reported no open tasks and identified `watch-commerce-platform` as stale (148 days since push, 3 open issues).
 
 Point out the tasks and repo status being combined into a short briefing. The default `ask` mode does not automatically choose tools, so these commands pass both the agent and tool names.
 
@@ -52,5 +52,5 @@ Say: “Friday, what time is it?” Then say a sentence without “Friday” and
 
 ## 2:45–3:00 — Close
 
-Run `uv run friday gui` to show the amber UI branding, then close by mentioning the Apache 2.0 license and the OpenJarvis fork credit in the README. **Not run:** this command starts the interactive app and was not launched as part of the CLI command check.
+The GUI was checked in Chrome with Playwright: page title `OpenFriday`, amber accent `#F59E0B`, and the assistant rendered the reply `UI_REPLY_FINAL` after a chat message. `uv run friday gui` was not launched during this check because the existing Vite and API dev servers were already running. Close by mentioning the Apache 2.0 license and the OpenJarvis fork credit in the README.
 

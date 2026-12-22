@@ -19,17 +19,17 @@ OpenFriday is a personal assistant built on the OpenJarvis framework. It runs lo
 
 ## Install
 
-Install Python 3.11+, [uv](https://docs.astral.sh/uv/), and [Ollama](https://ollama.com/). The commands below work in PowerShell, macOS, and Linux shells:
+Install Python 3.11+, [uv](https://docs.astral.sh/uv/), and [Ollama](https://ollama.com/). In Windows PowerShell, install with these five commands:
 
-```sh
-git clone --branch feature/openfriday https://github.com/Zain-Arif2/OpenFriday.git
+```powershell
+git clone --depth 1 --branch feature/openfriday https://github.com/Zain-Arif2/OpenFriday.git
 cd OpenFriday
 uv sync --extra speech
 ollama pull qwen3:4b
 uv run friday init --preset friday --force
 ```
 
-The clean-clone install was verified from the pushed `feature/openfriday` branch with `uv sync`, `uv run friday init --preset friday --force`, and `uv run friday ask "hello"`. Set `OPENJARVIS_HOME` and `OPENJARVIS_CONFIG` first if you want the initialization to use an isolated config directory. The `qwen3:4b` model must already be available in Ollama, or pull it with `ollama pull qwen3:4b`.
+macOS and Linux users can run the same commands in a terminal. The clean-clone proof used `uv sync` (without the optional speech extra), then `uv run friday init --preset friday --force` and `uv run friday ask "hello"`. The speech extra is included above for voice support. Set `OPENJARVIS_HOME` and `OPENJARVIS_CONFIG` first if initialization should use an isolated config directory. The model must be available in Ollama; run `ollama pull qwen3:4b` if needed.
 
 The preset selects Ollama, `qwen3:4b`, the orchestrator agent, and the built-in task and GitHub tools. Add `--extra dev` to install development tools too. For voice input, configure a working speech-to-text backend and microphone; speech output also needs a supported text-to-speech backend. The `speech` extra installs the local Faster Whisper STT dependencies. On Windows, use PowerShell for the commands above. On macOS/Linux, run them in a terminal. `uv run` works on both and keeps the project environment active for each command.
 
@@ -41,7 +41,8 @@ Set these environment variables when needed:
 |---|---|
 | `GITHUB_USER` | Default username for `github_repos` when the tool call does not provide one. |
 | `GITHUB_TOKEN` | Optional GitHub bearer token for higher API limits or private account access. Read from the environment; do not commit it. |
-| `OPENJARVIS_HOME` | Optional override for OpenFriday’s config, task, and user skill directory. |
+| `OPENJARVIS_HOME` | Optional override for OpenFriday's config, task, and user skill directory. |
+| `JARVIS_NUM_CTX` | Optional Ollama context override; the Friday preset defaults to 4096 tokens. |
 
 The task list is stored in `tasks.json` under the configured OpenFriday data directory. GitHub requests use the GitHub API and need internet access.
 
@@ -60,7 +61,9 @@ uv run friday ask --agent orchestrator --tools task_tracker "Add a task to revie
 uv run friday ask --agent orchestrator --tools task_tracker "List my tasks."
 ```
 
-The calculator and task-tracker commands were run against the local `qwen3:4b` model. Task data is stored in the configured OpenFriday home directory.
+The clean-clone `hello` request and the calculator, task-tracker, and standup examples were run against local `qwen3:4b`. Task data is stored in the configured OpenFriday home directory.
+
+The README task-add command succeeded in an isolated temp home (`Task added: review the README ...`). The exact `List my tasks.` phrasing ran beyond several minutes without returning and was stopped; task listing did succeed in the shorter `list my tasks` check.
 
 Inspect a GitHub account and generate a standup:
 
@@ -78,7 +81,7 @@ uv run friday standup --no-speak
 uv run friday standup
 ```
 
-**Not run end to end:** both commands require local model inference; the first prints without speech and the second also needs a working TTS backend.
+`friday standup --no-speak` was run end to end. `friday standup` with speech was not run with a microphone/TTS device; it requires a working speech backend.
 
 Register a weekday 09:00 standup using the existing scheduler. Replace `Asia/Karachi` with your IANA timezone if needed:
 
@@ -89,6 +92,8 @@ uv run friday scheduler start
 
 The scheduler command stays in the foreground; leave it running in a terminal or service. The creation command uses the scheduler database configured by OpenFriday. No new dependency was added.
 
+The scheduled task creation command was run against a temporary scheduler database. `uv run friday scheduler start` was **not run** because it remains in the foreground and would start a persistent scheduler process.
+
 Install the example skills into your user skill directory, then list them:
 
 ```powershell
@@ -96,7 +101,7 @@ New-Item -ItemType Directory -Force "$HOME\.openjarvis\skills" | Out-Null; Copy-
 uv run friday skill list
 ```
 
-**Not run with the real home directory:** copying these files changes the user's skill configuration. Skill discovery was checked in an isolated temporary home instead.
+The skill copy was not run against the real home directory because that changes personal skill configuration. Skill discovery was checked in an isolated temporary home instead.
 
 On macOS or Linux, use `mkdir -p ~/.openjarvis/skills && cp my_skills/*.toml ~/.openjarvis/skills/` in place of the PowerShell copy command.
 
@@ -107,9 +112,19 @@ uv run friday ask --model qwen3:4b --speak "Say hello."
 uv run friday listen --wake-word friday --agent orchestrator
 ```
 
-**Not run end to end:** `ask` did not finish local inference; `listen` needs a microphone and configured STT/TTS backends, which were not available for a hardware check.
+The spoken `ask --speak` and hands-free `listen` commands were not run with audio devices. `listen` needs a microphone and working STT/TTS backends.
+
+`uv run friday standup` (speech enabled), `uv run friday ask --speak ...`, and `uv run friday listen ...` are **not run** with real audio devices. `ollama pull qwen3:4b` was **not run** because `qwen3:4b` was already installed locally. `uv run friday gui` was not launched as a command in this step; the existing local GUI was opened in Chrome and checked with Playwright.
 
 Say “Friday, what time is it?” to ask a question. Say “Friday” alone to hear “Yes?” before the next request. Say “Friday, stop listening” or “Friday, goodbye” to exit. To try the GUI, install Node.js 22+, run `npm ci` in `frontend/`, then run `uv run friday gui` from the repository root.
+
+## Known issues
+
+See [known test issues and baseline results](docs/my-notes/KNOWN_ISSUES.md) for the Windows full-suite comparison, native Rust extension requirements, and shared platform-specific failures.
+
+## What it cannot do yet
+
+OpenFriday does not control the Windows desktop. It cannot open Chrome or files in Windows apps by voice.
 
 ## More detail
 
