@@ -18,6 +18,7 @@ from openjarvis.agents._stubs import (
     BaseAgent,
     ToolUsingAgent,
 )
+from openjarvis.cli import cli
 from openjarvis.cli._voice_chat import VOICE_EXIT, VoiceSession, record_voice, speak
 from openjarvis.cli.chat_cmd import _read_input, chat
 from openjarvis.core.config import JarvisConfig
@@ -90,6 +91,26 @@ class TestChatCommand:
         assert result.exit_code == 0
         assert "/quit" in result.output
 
+    def test_quiet_suppresses_startup_banner(self) -> None:
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        config = JarvisConfig()
+        config.intelligence.default_model = "test-model"
+
+        with (
+            patch("openjarvis.cli.chat_cmd.load_config", return_value=config),
+            patch("openjarvis.engine.get_engine", return_value=("mock", engine)),
+            patch("openjarvis.intelligence.register_builtin_models"),
+        ):
+            result = CliRunner().invoke(
+                cli,
+                ["--quiet", "chat", "--model", "test-model"],
+                input="/quit\n",
+            )
+
+        assert result.exit_code == 0
+        assert "OPENFRIDAY" not in result.output
+
     def test_voice_mode_preserves_typed_slash_commands(self) -> None:
         engine = MagicMock()
         engine.engine_id = "mock"
@@ -109,6 +130,7 @@ class TestChatCommand:
             )
 
         assert result.exit_code == 0
+        assert "OPENFRIDAY" in result.output
         assert "Model:" in result.output
         record_voice.assert_not_called()
 

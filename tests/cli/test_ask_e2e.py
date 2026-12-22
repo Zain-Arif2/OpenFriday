@@ -78,7 +78,14 @@ class TestAskCommand:
         _patch_ask(monkeypatch, tmp_path)
         result = CliRunner().invoke(cli, ["ask", "What is 2+2?"])
         assert result.exit_code == 0
+        assert "OPENFRIDAY" in result.output
         assert "The answer is 4" in result.output
+
+    def test_quiet_suppresses_startup_banner(self, monkeypatch, tmp_path: Path) -> None:
+        _patch_ask(monkeypatch, tmp_path)
+        result = CliRunner().invoke(cli, ["--quiet", "ask", "What is 2+2?"])
+        assert result.exit_code == 0
+        assert "OPENFRIDAY" not in result.output
 
     def test_no_engine_error(self, monkeypatch, tmp_path: Path) -> None:
         _patch_ask(monkeypatch, tmp_path, no_engine=True)

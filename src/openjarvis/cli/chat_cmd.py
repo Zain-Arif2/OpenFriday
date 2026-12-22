@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.markup import escape
 
+from openjarvis.cli._banner import print_cli_banner
 from openjarvis.cli._runtime_panel import runtime_cli_options
 from openjarvis.cli._tool_names import resolve_tool_names
 from openjarvis.cli._voice_chat import VOICE_EXIT, VoiceSession, read_voice_input, speak
@@ -149,6 +150,7 @@ def chat(
     Pass --voice to use microphone input (silence-detection) and hear responses
     read back via text-to-speech (kokoro local or OpenAI TTS).
     """
+    print_cli_banner()
     console = Console(stderr=True)
 
     config = load_config()

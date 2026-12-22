@@ -9,6 +9,7 @@ from typing import Any
 import click
 from rich.console import Console
 
+from openjarvis.cli._banner import print_cli_banner
 from openjarvis.cli._voice_chat import VOICE_EXIT, VoiceSession, record_voice, speak
 
 
@@ -100,6 +101,7 @@ def listen_loop(
 @click.option("--tools", help="Comma-separated tool names to enable")
 def listen(wake_word: str, agent: str, tools: str | None) -> None:
     """Listen continuously for a wake word and speak replies."""
+    print_cli_banner()
     tool_names = (
         [name.strip() for name in tools.split(",") if name.strip()] if tools else None
     )

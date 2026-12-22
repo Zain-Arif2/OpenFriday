@@ -20,6 +20,7 @@ def test_standup_no_speak_prints_agent_briefing() -> None:
         result = CliRunner().invoke(cli, ["standup", "--no-speak"])
 
     assert result.exit_code == 0, result.output
+    assert "OPENFRIDAY" in result.output
     assert "Three priorities" in result.output
     assistant.ask.assert_called_once_with(
         "standup", agent="dev_standup", tools=["task_tracker", "github_repos"]
@@ -42,6 +43,20 @@ def test_standup_speaks_by_default() -> None:
     assert result.exit_code == 0, result.output
     speak.assert_called_once()
     assert speak.call_args.args[0] == "A short standup."
+
+
+def test_standup_quiet_suppresses_banner() -> None:
+    assistant = Mock()
+    assistant.ask.return_value = "A short standup."
+    jarvis = Mock()
+    jarvis.__enter__ = Mock(return_value=assistant)
+    jarvis.__exit__ = Mock(return_value=False)
+
+    with patch("openjarvis.sdk.Jarvis", return_value=jarvis):
+        result = CliRunner().invoke(cli, ["--quiet", "standup", "--no-speak"])
+
+    assert result.exit_code == 0, result.output
+    assert "OPENFRIDAY" not in result.output
 
 
 def test_standup_help_shows_no_speak_flag() -> None:

@@ -5,6 +5,8 @@ from __future__ import annotations
 import click
 from rich.console import Console
 
+from openjarvis.cli._banner import print_cli_banner
+
 
 @click.command("standup")
 @click.option(
@@ -12,6 +14,7 @@ from rich.console import Console
 )
 def standup(no_speak: bool) -> None:
     """Run the dev_standup agent with task and GitHub tools."""
+    print_cli_banner()
     console = Console()
     try:
         from openjarvis.sdk import Jarvis

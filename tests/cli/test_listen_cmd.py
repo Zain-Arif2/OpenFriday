@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from click.testing import CliRunner
@@ -47,6 +47,17 @@ def test_listen_help_exposes_options() -> None:
     assert "--wake-word" in result.output
     assert "--agent" in result.output
     assert "--tools" in result.output
+
+
+def test_listen_banner_respects_quiet_flag() -> None:
+    with patch("openjarvis.cli.listen_cmd.listen_loop"):
+        normal = CliRunner().invoke(cli, ["listen"])
+        quiet = CliRunner().invoke(cli, ["--quiet", "listen"])
+
+    assert normal.exit_code == 0
+    assert "OPENFRIDAY" in normal.output
+    assert quiet.exit_code == 0
+    assert "OPENFRIDAY" not in quiet.output
 
 
 def _run_loop(utterances: list[object], ask: Mock, speak: Mock) -> None:
