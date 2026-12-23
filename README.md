@@ -162,15 +162,19 @@ Say “Friday, what time is it?” to ask a question. Say “Friday” alone to 
 
 See [known test issues and baseline results](docs/my-notes/KNOWN_ISSUES.md) for the Windows full-suite comparison, native Rust extension requirements, and shared platform-specific failures.
 
-## What it cannot do yet
+## Global talk and visual hints
 
-OpenFriday does not control the Windows desktop. It cannot open Chrome or files in Windows apps by voice.
+On Windows, install the audio dependencies with `uv sync --extra desktop`, then run `uv run friday talk`. Hold the global `Ctrl+Alt+Space` chord while speaking and release to transcribe, ask Friday, and speak the reply. The CLI shows Listening, Transcribing, Thinking, and Speaking status. Audio is captured only while the chord is held and buffered in memory; press Esc or Ctrl+C to stop. A working microphone, STT backend, and (for spoken replies) TTS backend are required.
+
+The `show_hint` tool displays a short ring, arrow, and label over the Windows desktop. It needs `FRIDAY_DESKTOP_LEVEL=2` or higher. The overlay is click-through, disappears after four seconds by default, and can be hidden with Esc or Ctrl+Alt+Space. Coordinates are physical screen pixels across the virtual desktop, including monitors positioned left or above the primary display; per-monitor DPI awareness is enabled before drawing. The hint only shows guidance; it never clicks or types. The overlay is Windows-first.
+
+OpenFriday can open allowlisted desktop targets through the existing `open_app` tool when server desktop policy enables it. It does not automate arbitrary clicking or typing.
 
 ## Assistant UI
 
 The chat orb uses Friday’s existing voice and chat events: idle is ready, listening means the microphone is recording, thinking means a chat request is in flight, speaking means TTS audio is playing, error briefly marks a failed request, and offline dims the orb when configured voice output is unavailable. Reduced-motion mode shows a static glow. Audio level samples are held in memory only; the orb does not record or send audio.
 
-In the web GUI, hold Space while the page (not a text field) is focused, or hold the microphone button, then release to transcribe and send. The binding can be changed in Settings. A browser page cannot capture a global hotkey; the global desktop hotkey is a later phase. Speech requires the configured server STT/TTS backends and microphone permission. Desktop permission settings shown in the web UI are local preferences; `FRIDAY_DESKTOP_LEVEL` and server policy remain authoritative. Risk confirmation stays on. Telemetry remains off unless explicitly enabled in its existing separate opt-in.
+In the web GUI, hold Space while the page (not a text field) is focused, or hold the microphone button, then release to transcribe and send. The binding can be changed in Settings. A browser page cannot capture a global hotkey; on Windows, `friday talk` uses global Ctrl+Alt+Space. Speech requires the configured server STT/TTS backends and microphone permission. Desktop permission settings shown in the web UI are local preferences; `FRIDAY_DESKTOP_LEVEL` and server policy remain authoritative. Risk confirmation stays on. Telemetry remains off unless explicitly enabled in its existing separate opt-in.
 
 To refresh the orb after an update, press Ctrl+F5. If an older PWA shell remains, open DevTools → Application → Service Workers, unregister the worker, then reload.
 

@@ -21,6 +21,7 @@ _BUILTIN_TOOL_MODULES = (
     "llm_tool",
     "file_read",
     "open_app",
+    "show_hint",
     "web_search",
     "weather",
     "fx_macro",

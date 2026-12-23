@@ -265,6 +265,9 @@ def instantiate_registered_tool(
             allow_actions=desktop.allow_actions,
             recent_items=desktop.recent_items,
         )
+    if name == "show_hint":
+        desktop = getattr(app_config, "desktop", None)
+        return tool_cls(desktop_level=getattr(desktop, "level", 0))
     from openjarvis.tools._paths import file_tool_kwargs
 
     return tool_cls(**file_tool_kwargs(name, app_config))

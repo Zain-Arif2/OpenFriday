@@ -4,6 +4,10 @@
 
 Open the empty chat to show the larger Friday orb and greeting. Start a chat request and point out the Thinking state; use the mic button or page-focused Space push-to-talk to show Listening; play a reply aloud to show Speaking. Mention the brief error and dim offline states, reduced-motion behavior, and that browser hotkeys are page-scoped. The browser microphone/audio demo is **not run** unless real devices and configured STT/TTS backends are available.
 
+## Global talk and hint overlay (Phases 2–3)
+
+On Windows, run `uv run friday talk`, hold Ctrl+Alt+Space while speaking, and release to send; show the terminal state indicator. With `FRIDAY_DESKTOP_LEVEL=2`, ask Friday to call `show_hint` at a visible screen point and show the amber ring/arrow passing clicks through. Press Esc to clear the hint. Real microphone and display recording are **not run** until tested on the demo PC.
+
 ## Desktop control voice demo (Phase 3)
 
 Say: “Friday, open Chrome.” Then say: “Friday, open Gmail.” Choose a non-default app from `friday apps list`, say its name, show the resolved shortcut path and answer “yes, always.” Show `friday apps trust list`. Say: “Friday, open my OpenFriday project folder” and ask for a filename in Documents. Then say: “Friday, create a folder called Demo Notes and open it”; Friday speaks the full path and waits for spoken “yes.” Finish with “Friday, open cmd” and then “Friday, open payload.bat”; both must be refused. Simple app, URL and folder-create phrases are routed directly before model inference. A real voice recording is **not run** until microphone and STT/TTS setup is available.

@@ -23,6 +23,16 @@ Run from the repository root. Voice and local-model checks require the matching 
 
 The real microphone and speaker check for `friday listen` was not run; complete step 5 with a working microphone, STT backend and TTS backend.
 
+## Global talk and hint overlay (Windows)
+
+1. Start `uv run friday talk`. Hold Ctrl+Alt+Space, speak a short phrase, then release. Confirm the terminal shows Listening, Transcribing, Thinking, and Speaking (if TTS is configured), and that no capture begins before the chord is held.
+2. Run `uv run friday talk` and press Esc before speaking. Confirm the command exits. Repeat while holding the chord and confirm release or Esc stops capture cleanly.
+3. Set `FRIDAY_DESKTOP_LEVEL=2` in the same terminal/server environment and ask the orchestrator to use `show_hint` at a visible physical screen coordinate. Confirm a ring, arrow, and label appear, clicks pass through to the app underneath, and the hint vanishes after four seconds.
+4. Repeat with a monitor to the left or above the primary display and coordinates on that monitor. Confirm positioning. Press Esc and Ctrl+Alt+Space while a hint is visible; either must hide it.
+5. Set `FRIDAY_DESKTOP_LEVEL=1` and repeat the tool call. It must refuse to display anything.
+
+Real global keyboard, microphone, multi-monitor, DPI, and overlay checks are **not run** by mocks.
+
 ## Desktop control (Phase 3)
 
 On Windows, with the Friday preset enabled, run `uv run friday apps refresh` and `uv run friday apps list`. Try `open chrome`, `open gmail`, and `open C:\Users\pc\working\OpenFriday`. A first launch of an indexed app must show its executable and shortcut paths; answer `no`, then repeat and answer `yes`, then repeat and answer `yes, always`. Confirm the third launch no longer prompts. Run `uv run friday apps trust list`, then `uv run friday apps trust remove <name>` and confirm the app asks again next time. Ambiguous fuzzy matches must show no more than three choices and ask which one you meant. Shortcuts targeting PowerShell or a script must be refused even when their shortcut names look harmless.
