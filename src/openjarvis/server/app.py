@@ -9,7 +9,7 @@ import threading
 import time
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from openjarvis.server.analytics_routes import (
@@ -555,6 +555,14 @@ def create_app(
         @app.get("/{full_path:path}")
         async def spa_catch_all(full_path: str):
             """Serve static files directly, fall back to index.html for SPA routes."""
+            # Unknown API paths must remain API responses. Returning the SPA
+            # shell here makes fetch(...).json() fail with an opaque HTML parse
+            # error and hides stale clients or missing backend routes.
+            if full_path == "v1" or full_path.startswith("v1/"):
+                return JSONResponse(
+                    status_code=404,
+                    content={"detail": f"API endpoint not found: /{full_path}"},
+                )
             if full_path:
                 candidate = (static_dir / full_path).resolve()
                 # Path traversal prevention

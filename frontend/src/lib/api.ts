@@ -17,16 +17,41 @@ export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_I
 
 export type CloudKeyStatus = Record<string, boolean>;
 
+async function readCloudKeyStatus(response: Response): Promise<CloudKeyStatus> {
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  const body = await response.text();
+
+  if (!response.ok) {
+    throw new Error(`Failed to read cloud provider status (HTTP ${response.status})`);
+  }
+  if (!contentType.includes('application/json')) {
+    const looksLikeHtml = /^(\s*<!doctype html|\s*<html\b)/i.test(body);
+    throw new Error(
+      looksLikeHtml
+        ? `Cloud Models API returned HTML instead of JSON (HTTP ${response.status}). Restart the OpenFriday backend and check that /v1/cloud/keys/status is served by the API.`
+        : `Cloud Models API returned a non-JSON response (HTTP ${response.status}). Check the OpenFriday backend at /v1/cloud/keys/status.`,
+    );
+  }
+
+  let status: unknown;
+  try {
+    status = JSON.parse(body);
+  } catch {
+    throw new Error(`Cloud Models API returned invalid JSON (HTTP ${response.status}).`);
+  }
+  if (!status || typeof status !== 'object' || Array.isArray(status)) {
+    throw new Error(`Cloud Models API returned an invalid status object (HTTP ${response.status}).`);
+  }
+
+  return Object.fromEntries(
+    Object.entries(status).map(([name, configured]) => [name, configured === true]),
+  );
+}
+
 export async function getCloudKeyStatus(): Promise<CloudKeyStatus> {
   if (!isTauri()) {
     const response = await apiFetch('/v1/cloud/keys/status');
-    if (!response.ok) {
-      throw new Error(`Failed to read cloud provider status (HTTP ${response.status})`);
-    }
-    const status = await response.json() as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.entries(status).map(([name, configured]) => [name, configured === true]),
-    );
+    return readCloudKeyStatus(response);
   }
   try {
     const { invoke } = await import('@tauri-apps/api/core');

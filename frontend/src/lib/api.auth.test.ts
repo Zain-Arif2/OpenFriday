@@ -138,6 +138,48 @@ describe('getApiKey', () => {
   });
 });
 
+describe('Cloud Models key status', () => {
+  it('loads provider status as JSON from the browser-facing API route', async () => {
+    fetchMock.mockResolvedValue(new Response(
+      JSON.stringify({ OPENROUTER_API_KEY: true, OPENAI_API_KEY: false }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+    const { getCloudKeyStatus } = await freshApi();
+
+    await expect(getCloudKeyStatus()).resolves.toEqual({
+      OPENROUTER_API_KEY: true,
+      OPENAI_API_KEY: false,
+    });
+    expect(fetchMock).toHaveBeenCalledWith('/v1/cloud/keys/status', {
+      headers: {},
+    });
+  });
+
+  it('explains when the API route returns the SPA HTML document', async () => {
+    fetchMock.mockResolvedValue(new Response(
+      '<!DOCTYPE html><html><body>OpenFriday</body></html>',
+      { status: 200, headers: { 'Content-Type': 'text/html' } },
+    ));
+    const { getCloudKeyStatus } = await freshApi();
+
+    await expect(getCloudKeyStatus()).rejects.toThrow(
+      'Cloud Models API returned HTML instead of JSON (HTTP 200)',
+    );
+  });
+
+  it('explains malformed JSON without exposing the response body', async () => {
+    fetchMock.mockResolvedValue(new Response('{broken secret-ish body', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    const { getCloudKeyStatus } = await freshApi();
+
+    await expect(getCloudKeyStatus()).rejects.toThrow(
+      'Cloud Models API returned invalid JSON (HTTP 200).',
+    );
+  });
+});
+
 describe('authHeaders', () => {
   it('omits Authorization when no key is set (keyless default unchanged)', async () => {
     const { authHeaders } = await freshApi();

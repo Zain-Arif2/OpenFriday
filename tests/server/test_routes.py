@@ -2262,5 +2262,18 @@ def test_web_cloud_key_save_is_persistent_and_never_returned(
         "engine_reloaded": True,
     }
     assert "dummy-test-secret" not in response.text
-    assert client.get("/v1/cloud/keys/status").json()["OPENROUTER_API_KEY"] is True
+    status_response = client.get("/v1/cloud/keys/status")
+    assert status_response.status_code == 200
+    assert status_response.headers["content-type"].startswith("application/json")
+    assert status_response.json()["OPENROUTER_API_KEY"] is True
     assert (tmp_path / "cloud-keys.env").exists()
+
+
+def test_unknown_v1_route_returns_json_not_spa_html(client):
+    response = client.get("/v1/cloud/missing-route")
+
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.json() == {
+        "detail": "API endpoint not found: /v1/cloud/missing-route"
+    }
