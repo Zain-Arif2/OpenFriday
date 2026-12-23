@@ -65,6 +65,10 @@ def post_with_retry(url: str, api_key: str, *, json: dict[str, Any]) -> httpx.Re
                 json=json,
                 timeout=60.0,
             )
+        except httpx.TimeoutException:
+            raise RuntimeError(
+                "OpenRouter speech request timed out after 60 seconds"
+            ) from None
         except httpx.HTTPError:
             raise RuntimeError(
                 "OpenRouter speech request failed due to a network error"

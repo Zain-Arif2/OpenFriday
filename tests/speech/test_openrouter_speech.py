@@ -20,26 +20,35 @@ def mock_public_model_catalog():
 
 
 def _response(
-    status: int, body: object = None, content: bytes = b"audio"
+    status: int,
+    body: object = None,
+    content: bytes = b"ID3\x04\x00\x00",
+    content_type: str = "audio/mpeg",
 ) -> httpx.Response:
     if body is not None:
         return httpx.Response(
             status, json=body, request=httpx.Request("POST", "https://example.test")
         )
     return httpx.Response(
-        status, content=content, request=httpx.Request("POST", "https://example.test")
+        status,
+        content=content,
+        headers={"content-type": content_type},
+        request=httpx.Request("POST", "https://example.test"),
     )
 
 
 def test_tts_payload_omits_kokoro_voice_and_uses_model_default():
     backend = OpenRouterTTSBackend(api_key="mock-secret", model="qwen/test")
     with patch(
-        "openjarvis.speech.openrouter_tts.post_with_retry", return_value=_response(200)
+        "openjarvis.speech.openrouter_tts.post_with_retry",
+        return_value=_response(
+            200, content=b"RIFF\x04\x00\x00\x00WAVE", content_type="audio/wav"
+        ),
     ) as post:
         result = backend.synthesize("hello", voice_id="bm_george", output_format="wav")
     payload = post.call_args.kwargs["json"]
     assert payload == {"model": "qwen/test", "input": "hello", "response_format": "wav"}
-    assert result.audio == b"audio"
+    assert result.audio.startswith(b"RIFF")
     assert result.metadata["model"] == "qwen/test"
 
 
@@ -157,7 +166,10 @@ def test_stt_converts_browser_audio_before_building_provider_payload():
 
 def test_tts_retries_rate_limit_once():
     backend = OpenRouterTTSBackend(api_key="mock-secret")
-    responses = [_response(429, {"error": {"message": "slow down"}}), _response(200)]
+    responses = [
+        _response(429, {"error": {"message": "slow down"}}),
+        _response(200, content=b"RIFF\x04\x00\x00\x00WAVE", content_type="audio/wav"),
+    ]
     with patch(
         "openjarvis.speech._openrouter_speech.httpx.post", side_effect=responses
     ) as post:
@@ -199,7 +211,10 @@ def test_tts_retries_mp3_once_when_advertised_wav_gets_400():
         ),
         patch(
             "openjarvis.speech.openrouter_tts.post_with_retry",
-            side_effect=[_response(400), _response(200)],
+            side_effect=[
+                _response(400, content=b"", content_type=""),
+                _response(200),
+            ],
         ) as post,
     ):
         result = backend.synthesize("hello", output_format="wav")
@@ -208,6 +223,43 @@ def test_tts_retries_mp3_once_when_advertised_wav_gets_400():
     assert post.call_args_list[1].kwargs["json"]["response_format"] == "mp3"
     assert result.format == "mp3"
     assert result.metadata["format_note"] == "WAV was rejected; retried once using MP3."
+
+
+def test_tts_rejects_non_audio_success_response_without_echoing_key():
+    backend = OpenRouterTTSBackend(api_key="mock-secret", model="qwen/test")
+    response = _response(
+        200,
+        {"error": {"message": "provider returned JSON"}},
+    )
+    with patch(
+        "openjarvis.speech.openrouter_tts.post_with_retry", return_value=response
+    ):
+        with pytest.raises(
+            RuntimeError, match="non-audio response.*provider returned JSON"
+        ):
+            backend.synthesize("hello", output_format="mp3")
+
+
+def test_tts_rejects_malformed_nonempty_audio():
+    backend = OpenRouterTTSBackend(api_key="mock-secret", model="qwen/test")
+    response = _response(200, content=b"not audio", content_type="audio/mpeg")
+    with patch(
+        "openjarvis.speech.openrouter_tts.post_with_retry", return_value=response
+    ):
+        with pytest.raises(RuntimeError, match="invalid or empty mp3 audio"):
+            backend.synthesize("hello", output_format="mp3")
+
+
+def test_tts_timeout_is_safe_and_does_not_retry():
+    backend = OpenRouterTTSBackend(api_key="mock-secret", model="qwen/test")
+    with patch(
+        "openjarvis.speech._openrouter_speech.httpx.post",
+        side_effect=httpx.TimeoutException("request timed out"),
+    ) as post:
+        with patch("openjarvis.speech._openrouter_speech.time.sleep"):
+            with pytest.raises(RuntimeError, match="timed out after 60 seconds"):
+                backend.synthesize("hello", output_format="mp3")
+    post.assert_called_once()
 
 
 def test_unknown_tts_model_lists_available_ids():

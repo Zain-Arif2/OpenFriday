@@ -15,6 +15,7 @@ from openjarvis.speech._openrouter_speech import (
     BASE_URL,
     post_with_retry,
     raise_for_openrouter,
+    safe_error,
 )
 from openjarvis.speech.tts import TTSBackend, TTSResult
 
@@ -23,6 +24,42 @@ _KOKORO_VOICE_RE = re.compile(r"^[a-z][fm]_[a-z]+$")
 _MODEL_CACHE: tuple[float, dict[str, dict[str, object]]] | None = None
 _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE_TTL = 300.0
+
+
+def _validate_audio_response(
+    response: httpx.Response, *, audio_format: str, api_key: str, model: str
+) -> None:
+    """Reject successful HTTP responses that do not contain audio bytes."""
+    content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+    if content_type in {"application/json", "text/json", "text/plain", "text/html"}:
+        reason = safe_error(response, api_key)
+        raise RuntimeError(
+            f"OpenRouter returned a non-audio response for model {model}: {reason}"
+        )
+
+    audio = response.content
+    valid = False
+    if audio_format == "wav":
+        valid = len(audio) >= 12 and audio[:4] == b"RIFF" and audio[8:12] == b"WAVE"
+    elif audio_format == "mp3":
+        valid = audio.startswith(b"ID3") or (
+            len(audio) >= 2 and audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0
+        )
+    elif audio_format == "pcm":
+        valid = len(audio) >= 2 and len(audio) % 2 == 0
+
+    allowed_types = {
+        "wav": {"audio/wav", "audio/x-wav", "audio/wave", "application/octet-stream"},
+        "mp3": {"audio/mpeg", "audio/mp3", "application/octet-stream"},
+        "pcm": {"audio/pcm", "audio/l16", "application/octet-stream"},
+    }
+    if content_type and content_type not in allowed_types[audio_format]:
+        valid = False
+    if not audio or not valid:
+        raise RuntimeError(
+            f"OpenRouter returned invalid or empty {audio_format} audio "
+            f"for model {model}"
+        )
 
 
 def _parse_model_catalog(payload: object) -> dict[str, dict[str, object]]:
@@ -176,8 +213,9 @@ class OpenRouterTTSBackend(TTSBackend):
             self._last_error = str(exc)
             raise
         self._last_error = ""
-        if not response.content:
-            raise RuntimeError("OpenRouter returned empty speech audio")
+        _validate_audio_response(
+            response, audio_format=fmt, api_key=self._api_key, model=self._model
+        )
         return TTSResult(
             audio=response.content,
             format=fmt,

@@ -79,6 +79,8 @@ def test_voice(mic: bool, debug: bool) -> None:
             speed=speed,
             output_format=requested_format,
         )
+        if not isinstance(result.audio, bytes) or not result.audio:
+            raise RuntimeError("TTS backend returned empty or invalid audio bytes")
         elapsed = time.perf_counter() - start
         console.print(
             f"TTS result: format={result.format}, bytes={len(result.audio)}, "
