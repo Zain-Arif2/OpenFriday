@@ -165,7 +165,8 @@ def raise_for_openrouter(
     if response.is_success:
         return
     status = response.status_code
-    reason = safe_error(response, api_key)
+    provider_error = safe_error(response, api_key)
+    reason = provider_error
     headers = _safe_response_headers(response)
     generation_id = headers.get("x-generation-id", "")
     if reason == "Request failed":
@@ -192,11 +193,12 @@ def raise_for_openrouter(
         "true",
         "yes",
     }:
-        _LOG.debug(
-            "OpenRouter speech safe error diagnostics status=%s body_error=%s "
-            "response_headers=%s",
+        _LOG.warning(
+            "OpenRouter speech safe error diagnostics status=%s body_bytes=%s "
+            "body_error=%s response_headers=%s",
             status,
-            reason,
+            len(response.content),
+            provider_error,
             headers,
         )
     header_text = ", ".join(f"{name}={value}" for name, value in headers.items())

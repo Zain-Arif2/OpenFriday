@@ -233,7 +233,7 @@ def test_safe_debug_mode_logs_provider_reason_and_allowlisted_headers(caplog):
             "openjarvis.speech.openrouter_tts.post_with_retry", return_value=response
         ),
         patch.dict("os.environ", {"FRIDAY_OPENROUTER_TTS_DEBUG": "1"}),
-        caplog.at_level("DEBUG", logger="openjarvis.speech._openrouter_speech"),
+        caplog.at_level("WARNING", logger="openjarvis.speech._openrouter_speech"),
     ):
         with pytest.raises(RuntimeError):
             backend.synthesize("private prompt", output_format="mp3")
@@ -242,6 +242,23 @@ def test_safe_debug_mode_logs_provider_reason_and_allowlisted_headers(caplog):
     assert "application/json" in caplog.text
     assert "should-not-be-logged" not in caplog.text
     assert "private prompt" not in caplog.text
+    assert "body_bytes=" in caplog.text
+
+
+def test_safe_debug_mode_reports_empty_provider_response_body(caplog):
+    response = httpx.Response(400, content=b"")
+    with (
+        patch.dict("os.environ", {"FRIDAY_OPENROUTER_TTS_DEBUG": "1"}),
+        patch("openjarvis.speech._openrouter_speech.httpx.post", return_value=response),
+        caplog.at_level("WARNING", logger="openjarvis.speech._openrouter_speech"),
+    ):
+        with pytest.raises(RuntimeError, match="Request failed"):
+            OpenRouterTTSBackend(api_key="mock-secret").synthesize(
+                "hello", output_format="mp3"
+            )
+    assert "safe error diagnostics" in caplog.text
+    assert "body_bytes=0" in caplog.text
+    assert "body_error=Request failed" in caplog.text
 
 
 @pytest.mark.parametrize(
