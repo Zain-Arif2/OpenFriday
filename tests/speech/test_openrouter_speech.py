@@ -6,8 +6,17 @@ from unittest.mock import patch
 import httpx
 import pytest
 
+from openjarvis.speech._openrouter_speech import safe_error
 from openjarvis.speech.openrouter_stt import OpenRouterSTTBackend
 from openjarvis.speech.openrouter_tts import OpenRouterTTSBackend
+
+
+@pytest.fixture(autouse=True)
+def mock_public_model_catalog():
+    with patch(
+        "openjarvis.speech.openrouter_tts._fetch_model_catalog", return_value={}
+    ):
+        yield
 
 
 def _response(
@@ -65,6 +74,43 @@ def test_provider_error_does_not_show_authorization_or_key():
     assert "mock-secret" not in str(error.value)
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            {
+                "error": {
+                    "message": "provider failed",
+                    "code": 42,
+                    "metadata": {"raw": "detail", "provider_name": "Example"},
+                }
+            },
+            "provider failed. detail. Example (provider code 42)",
+        ),
+        ("plain provider error", "plain provider error"),
+        ("", "Request failed"),
+        (
+            {"error": {"message": "key sk-test_123456789abcdef was rejected"}},
+            "key [redacted-key] was rejected",
+        ),
+    ],
+)
+def test_error_body_variants_are_parsed_and_redacted(body, expected):
+    if isinstance(body, dict):
+        response = httpx.Response(400, json=body)
+    else:
+        response = httpx.Response(400, text=body)
+    assert safe_error(response, "") == expected
+
+
+def test_error_redacts_openrouter_key_like_text():
+    token = "sk-" + "or-v1-abcdef"
+    response = httpx.Response(
+        400, json={"error": {"message": f"token {token} was rejected"}}
+    )
+    assert safe_error(response, "") == "token [redacted-key] was rejected"
+
+
 def test_stt_sends_base64_audio_and_language():
     backend = OpenRouterSTTBackend(api_key="mock-secret", model="openai/whisper-1")
     audio = b"wav bytes"
@@ -118,3 +164,42 @@ def test_tts_retries_rate_limit_once():
         with patch("openjarvis.speech._openrouter_speech.time.sleep"):
             backend.synthesize("hello")
     assert post.call_count == 2
+
+
+def test_tts_uses_supported_format_and_model_default_for_invalid_voice():
+    backend = OpenRouterTTSBackend(api_key="mock-secret", model="qwen/test")
+    with (
+        patch(
+            "openjarvis.speech.openrouter_tts._fetch_model_catalog",
+            return_value={"qwen/test": {"voices": ["voice-a"], "formats": ["mp3"]}},
+        ),
+        patch(
+            "openjarvis.speech.openrouter_tts.post_with_retry",
+            return_value=_response(200),
+        ) as post,
+    ):
+        result = backend.synthesize(
+            "hello", voice_id="not-supported", output_format="wav"
+        )
+    payload = post.call_args.kwargs["json"]
+    assert payload["response_format"] == "mp3"
+    assert "voice" not in payload
+    assert result.format == "mp3"
+    assert result.metadata["voice_note"] == (
+        "Voice 'not-supported' is not offered by this model; used model default voice."
+    )
+
+
+def test_unknown_tts_model_lists_available_ids():
+    backend = OpenRouterTTSBackend(api_key="mock-secret", model="qwen/missing")
+    with patch(
+        "openjarvis.speech.openrouter_tts._fetch_model_catalog",
+        return_value={
+            "qwen/one": {"formats": ["mp3"]},
+            "qwen/two": {"formats": ["wav"]},
+        },
+    ):
+        with pytest.raises(
+            RuntimeError, match="Unknown OpenRouter TTS model.*qwen/one, qwen/two"
+        ):
+            backend.synthesize("hello")

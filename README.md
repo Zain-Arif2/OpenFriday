@@ -184,6 +184,16 @@ OpenRouter provides cloud speech input and output using `OPENROUTER_API_KEY` in 
 
 Install with `uv sync --extra dev --extra server --extra speech --extra inference-cloud`. Set `[speech] tts_backend = "openrouter_tts"` and `[speech] backend = "openrouter"` to force OpenRouter. Automatic discovery keeps local Faster Whisper and Kokoro first. Provider pricing varies and cloud speech adds network latency. Audio and transcripts are held in memory only, not saved or logged. Continuous wake-word listening requires local STT; use push-to-talk or the GUI mic button for cloud STT. The CLI shows a notice before using OpenRouter speech. Run `uv run friday voice test` to synthesize/play a sample, or add `--mic` to record and transcribe three seconds.
 
+Troubleshooting: 401 means check the key in the server terminal; 402 means the account has no available credits; 404 means the configured model ID was not found. For 400, `friday voice test` prints OpenRouter's safe provider message and model/format context. If port 8000 is busy, inspect it with `Get-NetTCPConnection -LocalPort 8000 -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess`.
+
+PowerShell request equivalent (the key stays in the environment variable and is not printed):
+
+```powershell
+$body = @{ model = "qwen/qwen-audio-3.1-tts-next"; input = "Hello, I am Friday."; response_format = "wav" } | ConvertTo-Json
+$audio = Invoke-RestMethod -Uri "https://openrouter.ai/api/v1/audio/speech" -Method Post -Headers @{ Authorization = "Bearer $env:OPENROUTER_API_KEY" } -ContentType "application/json" -Body $body
+"Received $($audio.Length) audio bytes"
+```
+
 ## More detail
 
 - [Architecture notes](docs/my-notes/ARCHITECTURE.md)

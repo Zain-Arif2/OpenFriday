@@ -323,6 +323,20 @@ def test_synthesize_offloads_backend_work(mock_tts_backend):
     to_thread.assert_awaited_once()
 
 
+def test_synthesize_uses_actual_backend_audio_format(mock_tts_backend):
+    from openjarvis.speech.tts import TTSResult
+
+    mock_tts_backend.synthesize.return_value = TTSResult(
+        audio=b"mp3-data", format="mp3", sample_rate=24000
+    )
+    response = _tts_app(mock_tts_backend).post(
+        "/v1/speech/synthesize", json={"text": "Hello"}
+    )
+    assert response.content == b"mp3-data"
+    assert response.headers["content-type"] == "audio/mpeg"
+    assert response.headers["x-audio-format"] == "mp3"
+
+
 def test_tts_health_reports_backend(mock_tts_backend):
     client = _tts_app(mock_tts_backend)
 

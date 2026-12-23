@@ -12,23 +12,47 @@ BASE_URL = "https://openrouter.ai/api/v1"
 
 
 def safe_error(response: httpx.Response, api_key: str) -> str:
-    """Return a bounded provider error without credentials or user metadata."""
-    message = "Request failed"
+    """Read useful provider diagnostics without credentials or request metadata."""
+    pieces: list[str] = []
     code = ""
     try:
         payload = response.json()
-        error = payload.get("error", {}) if isinstance(payload, dict) else {}
-        if isinstance(error, dict):
-            message = str(error.get("message") or message)
-            code = str(error.get("code") or "")
     except (ValueError, TypeError):
-        pass
-    message = message.replace(api_key, "[redacted]").replace("Bearer ", "")
+        payload = None
+    if isinstance(payload, dict):
+        error = payload.get("error", payload)
+        if isinstance(error, dict):
+            for field in ("message",):
+                value = error.get(field)
+                if isinstance(value, str) and value.strip():
+                    pieces.append(value.strip())
+            value = error.get("code")
+            if isinstance(value, (str, int)):
+                code = str(value)
+            metadata = error.get("metadata")
+            if isinstance(metadata, dict):
+                for field in ("raw", "provider_name"):
+                    value = metadata.get(field)
+                    if isinstance(value, str) and value.strip():
+                        pieces.append(value.strip())
+    elif response.text.strip():
+        pieces.append(response.text.strip())
+
+    message = ". ".join(dict.fromkeys(pieces))
+    message = message.replace(api_key, "[redacted]") if api_key else message
+    message = re.sub(r"(?i)bearer\s+[a-z0-9._~+/-]+=*", "Bearer [redacted]", message)
     message = re.sub(
-        r"(?i)authorization\s*[:=]\s*[^,;]+", "Authorization: [redacted]", message
+        r"(?i)\b(?:sk-or|sk|or-v1)-[a-z0-9_-]{8,}", "[redacted-key]", message
     )
-    message = " ".join(message.split())[:300]
-    return f"{message} (code {code})" if code else message
+    message = re.sub(
+        r"(?i)authorization\s*[:=]\s*[^,;\n]+", "Authorization: [redacted]", message
+    )
+    message = " ".join(message.split())[:500]
+    if code:
+        message = (
+            f"{message} (provider code {code})" if message else f"provider code {code}"
+        )
+    return message or "Request failed"
 
 
 def post_with_retry(url: str, api_key: str, *, json: dict[str, Any]) -> httpx.Response:
@@ -51,12 +75,29 @@ def post_with_retry(url: str, api_key: str, *, json: dict[str, Any]) -> httpx.Re
     return response
 
 
-def raise_for_openrouter(response: httpx.Response, api_key: str) -> None:
+def raise_for_openrouter(
+    response: httpx.Response,
+    api_key: str,
+    *,
+    model: str = "",
+    output_format: str = "",
+) -> None:
     """Map common OpenRouter status codes to safe, actionable messages."""
     if response.is_success:
         return
     status = response.status_code
     reason = safe_error(response, api_key)
+    if reason == "Request failed":
+        context = "; ".join(
+            item
+            for item in (
+                f"model {model}" if model else "",
+                f"format {output_format}" if output_format else "",
+            )
+            if item
+        )
+        if context:
+            reason = f"Request failed for {context}"
     if status == 401:
         raise RuntimeError(
             "OpenRouter rejected the key (401); check OPENROUTER_API_KEY"

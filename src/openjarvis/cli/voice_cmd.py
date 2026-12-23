@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import time
+import traceback
+import wave
 
 import click
 from rich.console import Console
@@ -17,7 +20,8 @@ def voice() -> None:
 
 @voice.command("test")
 @click.option("--mic", is_flag=True, help="Record three seconds and transcribe it.")
-def test_voice(mic: bool) -> None:
+@click.option("--debug", is_flag=True, help="Show a traceback if the voice test fails.")
+def test_voice(mic: bool, debug: bool) -> None:
     """Check configured speech backends and play a short sample."""
     print_cli_banner()
     console = Console()
@@ -25,64 +29,130 @@ def test_voice(mic: bool) -> None:
     from openjarvis.speech._discovery import get_speech_backend
     from openjarvis.speech._tts_discovery import get_tts_backend, voice_preferences
 
-    config = load_config()
-    stt = get_speech_backend(config)
-    preferred, voice_id, speed = voice_preferences(config)
-    tts = get_tts_backend(preferred)
-    console.print(f"STT backend: {getattr(stt, 'backend_id', 'unavailable')}")
-    console.print(f"TTS backend: {getattr(tts, 'backend_id', 'unavailable')}")
-    if (stt is not None and getattr(stt, "backend_id", "") == "openrouter") or (
-        tts is not None and getattr(tts, "backend_id", "") == "openrouter_tts"
-    ):
-        from openjarvis.cli._voice_chat import _openrouter_notice
-
-        _openrouter_notice(console)
-    if tts is None:
-        raise click.ClickException("No healthy TTS backend is configured")
-
-    from openjarvis.speech._tts_discovery import default_voice_for
-
-    if tts.backend_id != preferred:
-        voice_id = default_voice_for(tts.backend_id)
-    start = time.perf_counter()
-    result = tts.synthesize(
-        "Hello, I am Friday.", voice_id=voice_id, speed=speed, output_format="wav"
-    )
-    elapsed = time.perf_counter() - start
-    console.print(
-        f"Synthesized {len(result.audio)} bytes in {elapsed:.2f}s using "
-        f"{result.metadata.get('model', tts.backend_id)}"
-    )
     try:
-        from openjarvis.speech.voice_io import play_wav
+        config = load_config()
+        stt = get_speech_backend(config)
+        preferred, voice_id, speed = voice_preferences(config)
+        tts = get_tts_backend(preferred)
+        console.print(f"STT backend: {getattr(stt, 'backend_id', 'unavailable')}")
+        if getattr(stt, "backend_id", "") != "openrouter":
+            console.print("Set it with: friday config set speech.backend openrouter")
+        console.print(f"TTS backend: {getattr(tts, 'backend_id', 'unavailable')}")
+        if (stt is not None and getattr(stt, "backend_id", "") == "openrouter") or (
+            tts is not None and getattr(tts, "backend_id", "") == "openrouter_tts"
+        ):
+            from openjarvis.cli._voice_chat import _openrouter_notice
 
-        play_wav(result.audio, sample_rate=result.sample_rate)
-    except Exception:
-        console.print("Audio playback unavailable; synthesis completed.")
+            _openrouter_notice(console)
+        if tts is None:
+            raise RuntimeError("No healthy TTS backend is configured")
 
-    if mic:
-        if stt is None:
-            raise click.ClickException("No healthy STT backend is configured")
+        from openjarvis.speech._tts_discovery import default_voice_for
+
+        if tts.backend_id != preferred:
+            voice_id = default_voice_for(tts.backend_id)
+        if getattr(tts, "backend_id", "") == "openrouter_tts":
+            catalog = tts.model_catalog()
+            if catalog and tts.model not in catalog:
+                selected = next(
+                    (
+                        name
+                        for name, item in catalog.items()
+                        if "wav" in item.get("formats", [])
+                    ),
+                    next(iter(catalog), ""),
+                )
+                if selected:
+                    console.print(
+                        "Configured TTS model is unavailable; using "
+                        f"{selected} for this test only."
+                    )
+                    tts = type(tts)(model=selected)
+                    voice_id = ""
+            console.print(f"TTS model: {tts.model}")
+        console.print("TTS requested format: wav")
+        start = time.perf_counter()
+        result = tts.synthesize(
+            "Hello, I am Friday.", voice_id=voice_id, speed=speed, output_format="wav"
+        )
+        elapsed = time.perf_counter() - start
+        console.print(
+            f"TTS result: format={result.format}, bytes={len(result.audio)}, "
+            f"seconds={elapsed:.2f}"
+        )
+        console.print(f"TTS voice: {result.voice_id or 'model default'}")
+        if result.metadata.get("voice_note"):
+            console.print(result.metadata["voice_note"])
         try:
+            from openjarvis.speech.voice_io import play_wav
+
+            audio, sample_rate = _playable_wav(
+                result.audio, result.format, result.sample_rate
+            )
+            if audio is None:
+                console.print(
+                    f"Playback unavailable for returned {result.format} audio."
+                )
+            else:
+                play_wav(audio, sample_rate=sample_rate)
+        except Exception:
+            console.print("Audio playback unavailable; synthesis completed.")
+
+        if mic:
+            if stt is None:
+                raise RuntimeError("No healthy STT backend is configured")
             import numpy as np
             import sounddevice as sd
-        except ImportError as exc:
-            raise click.ClickException(
-                "Microphone test requires the speech extra"
-            ) from exc
-        console.print("Recording for 3 seconds. Speak now.")
-        recording = sd.rec(48000 * 3, samplerate=48000, channels=1, dtype="int16")
-        sd.wait()
-        import io
-        import wave
 
-        wav = io.BytesIO()
-        with wave.open(wav, "wb") as output:
+            console.print("Recording for 3 seconds. Speak now.")
+            recording = sd.rec(48000 * 3, samplerate=48000, channels=1, dtype="int16")
+            sd.wait()
+            wav = io.BytesIO()
+            with wave.open(wav, "wb") as output:
+                output.setnchannels(1)
+                output.setsampwidth(2)
+                output.setframerate(48000)
+                output.writeframes(np.asarray(recording).tobytes())
+            transcript = stt.transcribe(
+                wav.getvalue(), format="wav", language=config.speech.language or None
+            )
+            console.print(f"Transcript: {transcript.text}")
+    except Exception as exc:
+        if debug:
+            traceback.print_exc()
+        console.print(f"Voice test failed: {exc}")
+        raise click.exceptions.Exit(1) from None
+
+
+def _playable_wav(
+    audio: bytes, audio_format: str, sample_rate: int
+) -> tuple[bytes | None, int]:
+    """Return WAV bytes for playback, decoding supported formats in memory."""
+    if audio_format == "wav":
+        return audio, sample_rate
+    try:
+        import av
+    except ImportError:
+        return None, sample_rate
+    try:
+        with av.open(io.BytesIO(audio)) as source:
+            stream = source.streams.audio[0]
+            rate = stream.rate or sample_rate
+            resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+            frames = [
+                converted.to_ndarray().tobytes()
+                for frame in source.decode(stream)
+                for converted in resampler.resample(frame)
+            ]
+        pcm = b"".join(frames)
+        if not pcm:
+            return None, sample_rate
+        output_buffer = io.BytesIO()
+        with wave.open(output_buffer, "wb") as output:
             output.setnchannels(1)
             output.setsampwidth(2)
-            output.setframerate(48000)
-            output.writeframes(np.asarray(recording).tobytes())
-        transcript = stt.transcribe(
-            wav.getvalue(), format="wav", language=config.speech.language or None
-        )
-        console.print(f"Transcript: {transcript.text}")
+            output.setframerate(rate)
+            output.writeframes(pcm)
+        return output_buffer.getvalue(), rate
+    except Exception:
+        return None, sample_rate

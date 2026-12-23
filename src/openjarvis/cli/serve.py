@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
+import socket
 import sys
 
 import click
@@ -25,6 +27,26 @@ from openjarvis.intelligence import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _port_is_in_use(host: str, port: int) -> bool:
+    """Check whether the server port is already bound without starting Uvicorn."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind((host, port))
+        return False
+    except OSError as exc:
+        return exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048
+
+
+def _port_conflict_message(port: int) -> str:
+    return (
+        f"Port {port} is already in use (another OpenFriday server?)\n"
+        "Find the process in PowerShell with:\n"
+        f"  Get-NetTCPConnection -LocalPort {port} -State Listen | "
+        "Select-Object LocalAddress,LocalPort,OwningProcess"
+    )
+
 
 _DEFAULT_TOOLS = frozenset({"think", "calculator", "web_search"})
 
@@ -250,6 +272,9 @@ def serve(
     # Resolve host/port from CLI args or config
     bind_host = host or config.server.host
     bind_port = port if port is not None else config.server.port
+    if _port_is_in_use(bind_host, bind_port):
+        console.print(_port_conflict_message(bind_port))
+        raise click.exceptions.Exit(1)
 
     # Set up engine
     register_builtin_models()

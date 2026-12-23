@@ -1210,12 +1210,15 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
         )
         raise HTTPException(status_code=500, detail=detail) from exc
 
+    media_types = {"wav": "audio/wav", "mp3": "audio/mpeg", "pcm": "audio/pcm"}
+    audio_format = (result.format or "wav").lower()
     return Response(
         content=result.audio,
-        media_type="audio/wav",
+        media_type=media_types.get(audio_format, "application/octet-stream"),
         headers={
             "X-Voice-Id": result.voice_id or voice_id,
             "X-Sample-Rate": str(result.sample_rate),
+            "X-Audio-Format": audio_format,
         },
     )
 

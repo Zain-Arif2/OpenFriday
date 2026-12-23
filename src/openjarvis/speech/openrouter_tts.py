@@ -20,8 +20,69 @@ from openjarvis.speech.tts import TTSBackend, TTSResult
 
 _DEFAULT_MODEL = "qwen/qwen-audio-3.1-tts-next"
 _KOKORO_VOICE_RE = re.compile(r"^[a-z][fm]_[a-z]+$")
-_VOICE_CACHE: dict[str, tuple[float, list[str]]] = {}
-_VOICE_CACHE_LOCK = threading.Lock()
+_MODEL_CACHE: tuple[float, dict[str, dict[str, object]]] | None = None
+_MODEL_CACHE_LOCK = threading.Lock()
+_MODEL_CACHE_TTL = 300.0
+
+
+def _parse_model_catalog(payload: object) -> dict[str, dict[str, object]]:
+    """Extract speech voices and formats from the public models response."""
+    models = payload.get("data", []) if isinstance(payload, dict) else []
+    catalog: dict[str, dict[str, object]] = {}
+    if not isinstance(models, list):
+        return catalog
+    for model in models:
+        if not isinstance(model, dict) or not isinstance(model.get("id"), str):
+            continue
+        modalities = model.get("output_modalities", [])
+        speech = (
+            next(
+                (
+                    item
+                    for item in modalities
+                    if isinstance(item, dict) and item.get("type") == "speech"
+                ),
+                None,
+            )
+            if isinstance(modalities, list)
+            else None
+        )
+        if not speech:
+            continue
+        parameters = speech.get("supported_parameters", {})
+        parameters = parameters if isinstance(parameters, dict) else {}
+        voice_data = parameters.get("voice", {})
+        voices = voice_data.get("values", []) if isinstance(voice_data, dict) else []
+        format_data = parameters.get("response_format", {})
+        formats = format_data.get("values", []) if isinstance(format_data, dict) else []
+        catalog[model["id"]] = {
+            "voices": [v for v in voices if isinstance(v, str)]
+            if isinstance(voices, list)
+            else [],
+            "formats": [v for v in formats if isinstance(v, str)]
+            if isinstance(formats, list)
+            else [],
+        }
+    return catalog
+
+
+def _fetch_model_catalog() -> dict[str, dict[str, object]]:
+    """Fetch the public TTS catalog, using a short process-wide cache."""
+    global _MODEL_CACHE
+    now = time.monotonic()
+    with _MODEL_CACHE_LOCK:
+        if _MODEL_CACHE and now - _MODEL_CACHE[0] < _MODEL_CACHE_TTL:
+            return dict(_MODEL_CACHE[1])
+    try:
+        response = httpx.get(f"{BASE_URL}/audio/speech/models", timeout=5.0)
+        if not response.is_success:
+            return {}
+        catalog = _parse_model_catalog(response.json())
+    except (httpx.HTTPError, ValueError, TypeError):
+        return {}
+    with _MODEL_CACHE_LOCK:
+        _MODEL_CACHE = (now, catalog)
+    return dict(catalog)
 
 
 @TTSRegistry.register("openrouter_tts")
@@ -55,10 +116,34 @@ class OpenRouterTTSBackend(TTSBackend):
             raise RuntimeError(
                 "OPENROUTER_API_KEY is not set in the server environment"
             )
-        fmt = output_format.lower().lstrip(".")
-        if fmt not in {"wav", "mp3"}:
-            raise ValueError("OpenRouter TTS output format must be wav or mp3")
+        requested_format = output_format.lower().lstrip(".")
+        if requested_format not in {"wav", "mp3", "pcm"}:
+            raise ValueError("OpenRouter TTS output format must be wav, mp3, or pcm")
+        catalog = _fetch_model_catalog()
+        models = list(catalog)
+        if catalog and self._model not in catalog:
+            choices = ", ".join(models[:5]) or "none listed"
+            raise RuntimeError(
+                f"Unknown OpenRouter TTS model '{self._model}'. "
+                f"Available models: {choices}"
+            )
+        capabilities = catalog.get(self._model, {})
+        formats = capabilities.get("formats", [])
+        fmt = requested_format
+        if formats and fmt not in formats:
+            fmt = next(
+                (candidate for candidate in ("mp3", "pcm") if candidate in formats),
+                formats[0],
+            )
         voice = "" if _KOKORO_VOICE_RE.match(voice_id or "") else (voice_id or "")
+        voices = capabilities.get("voices", [])
+        voice_note = ""
+        if voice and (not voices or voice not in voices):
+            voice_note = (
+                f"Voice '{voice}' is not offered by this model; "
+                "used model default voice."
+            )
+            voice = ""
         payload: dict[str, object] = {
             "model": self._model,
             "input": text,
@@ -72,7 +157,12 @@ class OpenRouterTTSBackend(TTSBackend):
             response = post_with_retry(
                 f"{BASE_URL}/audio/speech", self._api_key, json=payload
             )
-            raise_for_openrouter(response, self._api_key)
+            raise_for_openrouter(
+                response,
+                self._api_key,
+                model=self._model,
+                output_format=fmt,
+            )
         except RuntimeError as exc:
             self._last_error = str(exc)
             raise
@@ -83,35 +173,24 @@ class OpenRouterTTSBackend(TTSBackend):
             audio=response.content,
             format=fmt,
             voice_id=voice,
-            metadata={"backend": self.backend_id, "model": self._model},
+            metadata={
+                "backend": self.backend_id,
+                "model": self._model,
+                "requested_format": requested_format,
+                **({"voice_note": voice_note} if voice_note else {}),
+            },
         )
 
     def available_voices(self) -> List[str]:
-        if not self._api_key:
-            return []
-        now = time.monotonic()
-        with _VOICE_CACHE_LOCK:
-            cached = _VOICE_CACHE.get(self._model)
-            if cached and now - cached[0] < 300:
-                return list(cached[1])
-        try:
-            response = httpx.get(
-                f"{BASE_URL}/audio/speech/models/{self._model}",
-                headers={"Authorization": f"Bearer {self._api_key}"},
-                timeout=15.0,
-            )
-            if not response.is_success:
-                return []
-            data = response.json()
-            raw = data.get("voices", []) if isinstance(data, dict) else []
-            voices = (
-                [v for v in raw if isinstance(v, str)] if isinstance(raw, list) else []
-            )
-            with _VOICE_CACHE_LOCK:
-                _VOICE_CACHE[self._model] = (now, voices)
-            return voices
-        except (httpx.HTTPError, ValueError, TypeError):
-            return []
+        return list(_fetch_model_catalog().get(self._model, {}).get("voices", []))
+
+    @staticmethod
+    def available_models() -> list[str]:
+        return list(_fetch_model_catalog())
+
+    @staticmethod
+    def model_catalog() -> dict[str, dict[str, object]]:
+        return _fetch_model_catalog()
 
     def health(self) -> bool:
         return bool(self._api_key)
