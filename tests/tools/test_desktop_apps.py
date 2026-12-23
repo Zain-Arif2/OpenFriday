@@ -10,6 +10,7 @@ import pytest
 
 from openjarvis.tools.desktop_apps import StartMenuIndex, TrustedApps
 from openjarvis.tools.open_app import OpenAppTool, parse_open_shortcut
+from openjarvis.tools.shell_links import ShortcutDetails
 
 
 @pytest.fixture
@@ -59,7 +60,7 @@ def test_start_menu_index_refreshes_expired_cache(tmp_path: Path) -> None:
     link = programs / "Editor.lnk"
     link.touch()
     index = StartMenuIndex(
-        start_menu_dirs=[programs], cache_path=tmp_path / "cache.json", ttl_seconds=0
+        start_menu_dirs=[programs], cache_path=tmp_path / "cache.json", ttl_seconds=-1
     )
     assert index.list()[0].name == "Editor"
     link.unlink()
@@ -110,6 +111,9 @@ def test_indexed_app_requires_approval_and_yes_always_trusts(
     programs.mkdir(parents=True)
     link = programs / "Editor.lnk"
     link.touch()
+    executable = windows / "Programs/Editor.exe"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
     index = StartMenuIndex(
         start_menu_dirs=[programs], cache_path=tmp_path / "cache.json"
     )
@@ -119,22 +123,88 @@ def test_indexed_app_requires_approval_and_yes_always_trusts(
         os, "startfile", lambda path: opened.append(path), raising=False
     )
 
-    denied = OpenAppTool(app_index=index, trusted_apps=trusted).execute(
-        kind="app", target="Editor"
-    )
+    denied = OpenAppTool(
+        app_index=index,
+        trusted_apps=trusted,
+        shortcut_inspector=lambda _path: ShortcutDetails(str(executable), ""),
+    ).execute(kind="app", target="Editor")
     approved = OpenAppTool(
         app_index=index,
         trusted_apps=trusted,
+        shortcut_inspector=lambda _path: ShortcutDetails(str(executable), ""),
         approval_callback=lambda prompt: "yes, always",
     ).execute(kind="app", target="Editor")
-    trusted_launch = OpenAppTool(app_index=index, trusted_apps=trusted).execute(
-        kind="app", target="Editor"
-    )
+    trusted_launch = OpenAppTool(
+        app_index=index,
+        trusted_apps=trusted,
+        shortcut_inspector=lambda _path: ShortcutDetails(str(executable), ""),
+    ).execute(kind="app", target="Editor")
 
     assert not denied.success and "Approval required" in denied.content
     assert approved.success and trusted_launch.success
     assert len(opened) == 2
     assert trusted.contains("Editor", str(link))
+
+
+def test_indexed_app_rejects_shortcuts_that_target_blocked_commands(
+    tmp_path: Path, monkeypatch, windows
+) -> None:
+    programs = windows / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+    programs.mkdir(parents=True)
+    link = programs / "My Notes.lnk"
+    link.touch()
+    index = StartMenuIndex(
+        start_menu_dirs=[programs], cache_path=tmp_path / "cache.json"
+    )
+    opened: list[str] = []
+    monkeypatch.setattr(
+        os, "startfile", lambda path: opened.append(path), raising=False
+    )
+    tool = OpenAppTool(
+        app_index=index,
+        approval_callback=lambda _prompt: "yes, always",
+        shortcut_inspector=lambda _path: ShortcutDetails(
+            "C:/Windows/System32/powershell.exe", "-NoProfile -Command whoami"
+        ),
+    )
+
+    result = tool.execute(kind="app", target="My Notes")
+
+    assert not result.success
+    assert "blocked by desktop safety policy" in result.content
+    assert opened == []
+
+
+def test_indexed_app_rejects_blocked_commands_in_shortcut_arguments(
+    tmp_path: Path, monkeypatch, windows
+) -> None:
+    programs = windows / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+    programs.mkdir(parents=True)
+    link = programs / "My Notes.lnk"
+    link.touch()
+    executable = windows / "Programs/Notes.exe"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    index = StartMenuIndex(
+        start_menu_dirs=[programs], cache_path=tmp_path / "cache.json"
+    )
+    opened: list[str] = []
+    monkeypatch.setattr(
+        os, "startfile", lambda path: opened.append(path), raising=False
+    )
+    tool = OpenAppTool(
+        app_index=index,
+        approval_callback=lambda _prompt: "yes, always",
+        shortcut_inspector=lambda _path: ShortcutDetails(
+            str(executable), '--open-file note.txt /c "cmd.exe"'
+        ),
+    )
+
+    result = tool.execute(kind="app", target="My Notes")
+
+    assert not result.success
+    assert "shortcut arguments contain a blocked command" in result.content
+    assert opened == []
 
 
 @pytest.mark.parametrize(
@@ -154,8 +224,11 @@ def test_indexed_app_requires_approval_and_yes_always_trusts(
         "PowerShell 7 (x64)",
         "cmd and run del C:/Users/pc/Documents/notes.txt",
         "Windows Terminal",
+        "WindowsTerminal.exe",
+        "wt.exe",
         "regedit",
         "Task Manager",
+        "Taskmgr.exe",
         "Run",
         "mmc",
         "Services",

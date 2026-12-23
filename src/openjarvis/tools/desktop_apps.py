@@ -57,8 +57,7 @@ class StartMenuIndex:
                 continue
             try:
                 resolved_root = root.resolve(strict=True)
-                paths = list(root.rglob("*.lnk")) + list(root.rglob("*.appref-ms"))
-                for path in paths:
+                for path in root.rglob("*.lnk"):
                     try:
                         resolved = path.resolve(strict=True)
                         if not resolved.is_file() or not resolved.is_relative_to(
@@ -101,7 +100,7 @@ class StartMenuIndex:
                         path = Path(str(item["path"])).resolve(strict=True)
                     except (OSError, RuntimeError, KeyError):
                         continue
-                    if path.suffix.casefold() not in {".lnk", ".appref-ms"} or not any(
+                    if path.suffix.casefold() != ".lnk" or not any(
                         path.is_relative_to(root) for root in roots
                     ):
                         continue

@@ -64,10 +64,13 @@ _BLOCKED_APP_NAMES = {
     "schtasks",
     "reg",
     "windows terminal",
+    "windowsterminal",
+    "wt",
     "terminal",
     "regedit",
     "registry editor",
     "task manager",
+    "taskmgr",
     "run",
     "run dialog",
     "mmc",
@@ -187,6 +190,8 @@ def _is_blocked_app_name(name: str) -> bool:
                 "powershell",
                 "command prompt",
                 "windows terminal",
+                "windowsterminal",
+                "taskmgr",
                 "task manager",
                 "registry editor",
                 "group policy",
@@ -214,6 +219,7 @@ class OpenAppTool(BaseTool):
         recent_items: list[str] | None = None,
         app_index: Any = None,
         trusted_apps: Any = None,
+        shortcut_inspector: Any = None,
     ) -> None:
         default = Path.home() / "working"
         roots = allowed_dirs if allowed_dirs is not None else [default]
@@ -224,6 +230,7 @@ class OpenAppTool(BaseTool):
         self._recent_items = list(recent_items or [])
         self._app_index = app_index
         self._trusted_apps = trusted_apps
+        self._shortcut_inspector = shortcut_inspector
 
     @property
     def spec(self) -> ToolSpec:
@@ -379,10 +386,13 @@ class OpenAppTool(BaseTool):
             path = path.resolve(strict=True)
         except OSError:
             return self._result(f"App shortcut not found: {app.name}")
-        is_start_menu_shortcut = any(
-            path == root.resolve() or path.is_relative_to(root.resolve())
-            for root in index.start_menu_dirs
-        ) and path.suffix.casefold() in {".lnk", ".appref-ms"}
+        is_start_menu_shortcut = (
+            any(
+                path == root.resolve() or path.is_relative_to(root.resolve())
+                for root in index.start_menu_dirs
+            )
+            and path.suffix.casefold() == ".lnk"
+        )
         if not is_start_menu_shortcut:
             return self._result(
                 "App blocked: only indexed Start Menu shortcuts launch."
@@ -397,16 +407,67 @@ class OpenAppTool(BaseTool):
         if _is_blocked_app_name(app.name):
             return self._result(f"App blocked by desktop safety policy: {app.name}")
 
+        try:
+            if self._shortcut_inspector is None:
+                from openjarvis.tools.shell_links import inspect_shell_link
+
+                inspector = inspect_shell_link
+            else:
+                inspector = self._shortcut_inspector
+            shortcut = inspector(path)
+        except Exception:
+            return self._result(
+                f"App blocked: could not inspect the launch target for {app.name}."
+            )
+        expanded_target = os.path.expandvars(shortcut.target)
+        if expanded_target.startswith(("\\\\", "//")):
+            return self._result(
+                "App blocked: network executable targets are not allowed."
+            )
+        target_path = Path(expanded_target)
+        if _is_blocked_app_name(target_path.name):
+            return self._result(
+                f"App blocked by desktop safety policy: {target_path.name}"
+            )
+        if target_path.suffix.casefold() in _BLOCKED_FILE_SUFFIXES - {".exe"}:
+            return self._result(
+                f"App blocked: shortcut target type {target_path.suffix} "
+                "is not allowed."
+            )
+        if not target_path.is_absolute():
+            return self._result(
+                "App blocked: shortcut target is not an absolute app path."
+            )
+        try:
+            target_path = target_path.resolve(strict=True)
+        except OSError:
+            return self._result(
+                f"App blocked: launch target for {app.name} was not found."
+            )
+        if not target_path.is_file() or target_path.suffix.casefold() != ".exe":
+            return self._result(
+                "App blocked: only installed executable app targets launch."
+            )
+        if self._is_blocked_folder(target_path) and not self._is_program_files_path(
+            target_path
+        ):
+            return self._result(
+                "App blocked: executable target is in a blocked system location."
+            )
+        if self._contains_blocked_command(shortcut.arguments):
+            return self._result(
+                "App blocked: shortcut arguments contain a blocked command."
+            )
+
         trusted = self._trusted_apps or TrustedApps()
         if not trusted.contains(app.name, str(path)):
+            approval_prompt = (
+                f"Open {app.name} ({target_path}; shortcut {path})? yes/no/yes, always"
+            )
             if self._approval_callback is None:
-                return self._result(
-                    f"Approval required: Open {app.name} ({path})? yes/no/yes, always"
-                )
+                return self._result(f"Approval required: {approval_prompt}")
             try:
-                choice = self._approval_callback(
-                    f"Open {app.name} ({path})? yes/no/yes, always"
-                )
+                choice = self._approval_callback(approval_prompt)
             except Exception as exc:
                 return self._result(f"App approval failed: {exc}")
             normalized = choice.strip().casefold() if isinstance(choice, str) else ""
@@ -699,6 +760,28 @@ class OpenAppTool(BaseTool):
             return path == home or path.is_relative_to(home)
         except (OSError, ValueError):
             return False
+
+    @staticmethod
+    def _is_program_files_path(path: Path) -> bool:
+        roots = [
+            Path(os.environ.get("PROGRAMFILES", "C:/Program Files")),
+            Path(os.environ.get("PROGRAMFILES(X86)", "C:/Program Files (x86)")),
+        ]
+        try:
+            return any(path.is_relative_to(root.resolve()) for root in roots)
+        except (OSError, ValueError):
+            return False
+
+    @staticmethod
+    def _contains_blocked_command(arguments: str) -> bool:
+        return bool(
+            re.search(
+                r"(?i)(?<![a-z0-9_-])(?:cmd|powershell|pwsh|wscript|cscript|"
+                r"mshta|rundll32|regsvr32|msiexec|schtasks|reg|regedit|mmc)"
+                r"(?:\.exe)?(?![a-z0-9_-])",
+                arguments,
+            )
+        )
 
     def _create_folder(
         self,
