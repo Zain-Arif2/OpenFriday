@@ -293,6 +293,19 @@ def test_synthesize_surfaces_backend_failure(mock_tts_backend):
     assert response.json()["detail"] == "Speech synthesis failed"
 
 
+def test_synthesize_surfaces_safe_openrouter_reason(mock_tts_backend):
+    mock_tts_backend.backend_id = "openrouter_tts"
+    mock_tts_backend.synthesize.side_effect = RuntimeError(
+        "OpenRouter has no available credits (402)"
+    )
+    client = _tts_app(mock_tts_backend)
+
+    response = client.post("/v1/speech/synthesize", json={"text": "Hello"})
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "OpenRouter has no available credits (402)"
+
+
 def test_synthesize_offloads_backend_work(mock_tts_backend):
     from openjarvis.speech.tts import TTSResult
 

@@ -1036,9 +1036,14 @@ async def transcribe_speech(request: Request):
         )
     except Exception as exc:
         logger.exception("Speech transcription failed")
+        detail = (
+            str(exc)
+            if getattr(backend, "backend_id", "") == "openrouter"
+            else f"Speech transcription failed: {exc}"
+        )
         raise HTTPException(
             status_code=500,
-            detail=f"Speech transcription failed: {exc}",
+            detail=detail,
         ) from exc
 
     return {
@@ -1086,6 +1091,9 @@ async def speech_health(request: Request):
         "available": available,
         "backend": backend.backend_id,
         **({"model": backend.model} if hasattr(backend, "model") else {}),
+        **(
+            {"reason": backend.last_error} if getattr(backend, "last_error", "") else {}
+        ),
         **({"reason": reason} if reason else {}),
     }
 
@@ -1195,7 +1203,12 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
         )
     except Exception as exc:
         logger.exception("Speech synthesis failed")
-        raise HTTPException(status_code=500, detail="Speech synthesis failed") from exc
+        detail = (
+            str(exc)
+            if getattr(backend, "backend_id", "") == "openrouter_tts"
+            else "Speech synthesis failed"
+        )
+        raise HTTPException(status_code=500, detail=detail) from exc
 
     return Response(
         content=result.audio,
@@ -1243,6 +1256,12 @@ async def tts_health(request: Request):
         "backend": getattr(backend, "backend_id", ""),
         "voice_id": voice_id,
         "speed": speed,
+        **(
+            {"reason": backend.last_error}
+            if getattr(backend, "backend_id", "") == "openrouter_tts"
+            and getattr(backend, "last_error", "")
+            else {}
+        ),
         **(
             {"model": backend.model}
             if getattr(backend, "backend_id", "") == "openrouter_tts"

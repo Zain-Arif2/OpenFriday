@@ -67,10 +67,15 @@ class OpenRouterSTTBackend(SpeechBackend):
     def __init__(self, *, api_key: str = "", model: str = "") -> None:
         self._api_key = api_key or os.environ.get("OPENROUTER_API_KEY", "")
         self._model = model or os.environ.get("OPENROUTER_STT_MODEL", _DEFAULT_MODEL)
+        self._last_error = ""
 
     @property
     def model(self) -> str:
         return self._model
+
+    @property
+    def last_error(self) -> str:
+        return self._last_error
 
     def transcribe(
         self,
@@ -95,10 +100,15 @@ class OpenRouterSTTBackend(SpeechBackend):
         }
         if language:
             payload["language"] = language
-        response = post_with_retry(
-            f"{BASE_URL}/audio/transcriptions", self._api_key, json=payload
-        )
-        raise_for_openrouter(response, self._api_key)
+        try:
+            response = post_with_retry(
+                f"{BASE_URL}/audio/transcriptions", self._api_key, json=payload
+            )
+            raise_for_openrouter(response, self._api_key)
+        except RuntimeError as exc:
+            self._last_error = str(exc)
+            raise
+        self._last_error = ""
         try:
             data = response.json()
         except ValueError:
