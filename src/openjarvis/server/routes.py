@@ -1485,6 +1485,88 @@ async def _reload_cloud_engine(request: Request):
     return {"status": "ok", "message": "Cloud engine reloaded"}
 
 
+@router.post("/v1/friday/command")
+async def friday_command(request: Request):
+    """Execute a fast deterministic English/Roman Urdu command using real tools.
+
+    Only ``open_app`` and ``task_tracker`` are allowed here. Unmatched text
+    returns ``{"matched": false}`` so the caller falls through to the LLM agent.
+    """
+    import os
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON request") from None
+
+    text = str(body.get("text", "") if isinstance(body, dict) else "").strip()
+    approved = bool(body.get("approved", False) if isinstance(body, dict) else False)
+    if not text:
+        return {"matched": False}
+
+    from openjarvis.core.config import load_config
+    from openjarvis.core.persona import persona_settings
+    from openjarvis.tools.intent_router import format_tool_outcome, route_intent
+    from openjarvis.tools.open_app import OpenAppTool
+    from openjarvis.tools.task_tracker import TaskTrackerTool
+
+    cfg = load_config()
+    _enabled, _user_name, honorific, _brevity = persona_settings(cfg)
+    desktop = getattr(cfg, "desktop", None)
+    folder_aliases = getattr(desktop, "folder_aliases", None) if desktop else None
+
+    intent = route_intent(text, folder_aliases=folder_aliases)
+    if intent is None:
+        return {"matched": False}
+
+    if intent.requires_approval and not approved:
+        target = str(intent.arguments.get("target", ""))
+        return {
+            "matched": True,
+            "needs_approval": True,
+            "approval_prompt": intent.approval_prompt,
+            "tool_name": intent.tool_name,
+            "arguments": intent.arguments,
+            "action_log": f"{intent.tool_name} -> {target}: awaiting approval",
+        }
+
+    if intent.tool_name == "open_app":
+        allow_actions = bool(
+            getattr(desktop, "allow_actions", False)
+            or os.environ.get("FRIDAY_ALLOW_ACTIONS", "").strip().lower()
+            in {"1", "true", "yes"}
+        )
+        tool = OpenAppTool(
+            allowed_dirs=getattr(desktop, "allowed_dirs", None),
+            desktop_level=getattr(desktop, "level", 1),
+            allow_actions=allow_actions,
+            approval_callback=(lambda _p: approved),
+            recent_items=getattr(desktop, "recent_items", None),
+            folder_aliases=folder_aliases,
+        )
+        result = tool.execute(**intent.arguments)
+    elif intent.tool_name == "task_tracker":
+        result = TaskTrackerTool().execute(**intent.arguments)
+    else:
+        return {"matched": False}
+
+    reply, action_log = format_tool_outcome(
+        intent,
+        success=bool(result.success),
+        content=str(result.content or ""),
+        honorific=honorific,
+    )
+    return {
+        "matched": True,
+        "needs_approval": False,
+        "success": bool(result.success),
+        "tool_name": intent.tool_name,
+        "reply": reply,
+        "content": str(result.content or ""),
+        "action_log": action_log,
+    }
+
+
 @router.get("/v1/cloud/free-models")
 async def cloud_free_models(
     tools_only: bool = False,
