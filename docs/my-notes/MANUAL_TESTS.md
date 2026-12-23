@@ -101,4 +101,28 @@ Real OpenRouter key, microphone, speaker and no-credit account checks are **not 
 - `uv run friday cloud current` -> Expected: prints `Active cloud model: <id> (source: ...)`.
 - GUI model picker (`uv run friday gui` -> open model picker -> **Cloud** tab) -> Expected: **OpenRouter free** section populated from `GET /v1/cloud/free-models`, each row showing a small `free` badge; clicking selects it for chat.
 
+### Free voice in `/friday` (browser checklist)
+- First load shows `Click anywhere or press Space to wake Friday` pill; first click/keypress speaks the time-aware greeting (`Good afternoon, I'm Friday. How can I help?`) and enters idle.
+- Hold Space or hold the orb -> interim dictation text appears live; releasing sends transcript to chat.
+- Mute/speaker button cancels speech immediately and persists across page reload.
+- Voice settings popover (gear icon): voice dropdown loads asynchronously via `voiceschanged` (prefers `en-GB` male), rate/pitch sliders adjust speech, mic language allows `en-US` / `en-IN` / `ur-PK`.
+- Triggering OpenRouter 402 with server audio enabled shows one single error toast (`OpenRouter audio needs paid credits - using free voice instead`) with Details expander, auto-dismisses after 6s, returns orb to idle, and switches back to free voice for the session.
+- Real browser microphone/speaker check is **not run** by automated tests.
+
+### Persona tone checks
+- `uv run friday ask "who are you"` -> Expected: introduces itself as Friday (part of OpenFriday), never OpenJarvis; calm, courteous, 1-2 short sentences.
+- `uv run friday ask --agent orchestrator --tools open_app "open the working folder"` -> Expected: opens `C:\Users\pc\working` and confirms briefly after tool success.
+- `uv run friday ask --agent orchestrator --tools task_tracker "what's on my task list"` -> Expected: leads with status/count, no markdown clutter when spoken.
+- `uv run friday ask "aaj mera din kaisa dikh raha hai?"` -> Expected: replies in Roman Urdu in the same calm tone.
+- Toggle off with `uv run friday config set persona.enabled false` -> Expected: persona prompt is omitted.
+
+### `/friday` fast command router & approval card (browser checklist)
+- Say/type `open chrome` -> Expected: action log shows `open_app -> chrome: ok`, Chrome opens, Friday speaks `"Opened chrome, sir."`.
+- Say/type `open the working folder` -> Expected: action log shows `open_app -> the working folder: ok`, opens `C:\Users\pc\working`.
+- Say/type `chrome kholo` -> Expected: same instant Roman Urdu match -> `open_app -> chrome: ok`.
+- Say/type `create folder demo-test` with `FRIDAY_ALLOW_ACTIONS` unset -> Expected: on-screen Allow/Deny card appears (auto-denies after 20s); after clicking Allow, tool refuses because `FRIDAY_ALLOW_ACTIONS` is disabled.
+- Repeat with `FRIDAY_ALLOW_ACTIONS=true` and click Allow (or say `yes`) -> Expected: folder created under `C:\Users\pc\working\demo-test` and opened.
+- Say/type `open cmd.exe` -> Expected: refused by safety policy; never claims success.
+- Real browser/mic/GUI verification is **not run** in headless sandbox.
+
 
