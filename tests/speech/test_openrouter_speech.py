@@ -225,6 +225,9 @@ def test_safe_debug_mode_logs_provider_reason_and_allowlisted_headers(caplog):
         headers={
             "X-Generation-Id": "gen-debug-1",
             "Content-Type": "application/json",
+            "CF-RAY": "ray-test-1-KHI",
+            "Server": "cloudflare",
+            "Date": "Wed, 23 Dec 2026 09:27:29 GMT",
             "Authorization": "Bearer should-not-be-logged",
         },
     )
@@ -240,6 +243,9 @@ def test_safe_debug_mode_logs_provider_reason_and_allowlisted_headers(caplog):
     assert "provider rejected this request" in caplog.text
     assert "gen-debug-1" in caplog.text
     assert "application/json" in caplog.text
+    assert "ray-test-1-KHI" in caplog.text
+    assert "cloudflare" in caplog.text
+    assert "Wed, 23 Dec 2026 09:27:29 GMT" in caplog.text
     assert "should-not-be-logged" not in caplog.text
     assert "private prompt" not in caplog.text
     assert "body_bytes=" in caplog.text
@@ -259,6 +265,42 @@ def test_safe_debug_mode_reports_empty_provider_response_body(caplog):
     assert "safe error diagnostics" in caplog.text
     assert "body_bytes=0" in caplog.text
     assert "body_error=Request failed" in caplog.text
+    assert "body_excerpt=<empty>" in caplog.text
+    assert "utc=" in caplog.text
+    assert "x-generation-id': 'unavailable'" in caplog.text
+
+
+def test_safe_error_excerpt_redacts_key_and_spoken_text(caplog):
+    api_key = "mock-secret-value"
+    spoken_text = "unique spoken phrase"
+    response = httpx.Response(
+        400,
+        json={
+            "unexpected": {
+                "debug": f"{spoken_text} {api_key}",
+                "raw": f"{spoken_text} {api_key}",
+            },
+            "provider_status": "invalid request",
+        },
+    )
+    with (
+        patch.dict("os.environ", {"FRIDAY_OPENROUTER_TTS_DEBUG": "1"}),
+        caplog.at_level("WARNING", logger="openjarvis.speech._openrouter_speech"),
+        pytest.raises(RuntimeError),
+    ):
+        from openjarvis.speech._openrouter_speech import raise_for_openrouter
+
+        raise_for_openrouter(
+            response,
+            api_key,
+            model="test/model",
+            output_format="pcm",
+            spoken_text=spoken_text,
+        )
+    assert spoken_text not in caplog.text
+    assert api_key not in caplog.text
+    assert "[redacted spoken input]" in caplog.text
+    assert '"provider_status":"invalid request"' in caplog.text
 
 
 @pytest.mark.parametrize(

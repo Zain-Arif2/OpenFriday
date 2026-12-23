@@ -235,6 +235,7 @@ class OpenRouterTTSBackend(TTSBackend):
                 self._api_key,
                 model=self._model,
                 output_format=fmt,
+                spoken_text=text,
             )
         except RuntimeError as exc:
             self._last_error = str(exc)
