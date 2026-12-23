@@ -400,3 +400,52 @@ class TestSkillShowOverlayCommand:
             assert "Better description" in result.output
             assert "42" in result.output
             assert "dspy" in result.output
+
+
+class TestLocalMySkillsDiscovery:
+    def test_get_skill_paths_includes_my_skills_dir(self, tmp_path: Path) -> None:
+        from openjarvis.cli.skill_cmd import _get_skill_paths
+
+        local_dir = tmp_path / "my_skills"
+        local_dir.mkdir()
+        with (
+            patch(
+                "openjarvis.cli.skill_cmd._find_local_skills_dir",
+                return_value=local_dir,
+            ),
+            patch(
+                "openjarvis.cli.skill_cmd.get_config_dir",
+                return_value=tmp_path / "cfg",
+            ),
+        ):
+            paths = _get_skill_paths()
+        assert local_dir in paths
+
+    def test_skill_list_discovers_repo_my_skills(self) -> None:
+        result = CliRunner().invoke(cli, ["skill", "list"])
+        assert result.exit_code == 0
+        assert "repo-health-check" in result.output
+        assert "task-triage" in result.output
+
+    def test_install_local_is_idempotent(self, tmp_path: Path) -> None:
+        src = tmp_path / "my_skills"
+        src.mkdir()
+        (src / "demo.toml").write_text(
+            '[skill]\nname = "demo"\ndescription = "Demo"\n',
+            encoding="utf-8",
+        )
+        cfg = tmp_path / "cfg"
+        with patch("openjarvis.cli.skill_cmd.get_config_dir", return_value=cfg):
+            first = CliRunner().invoke(
+                cli, ["skill", "install-local", "--source", str(src)]
+            )
+            assert first.exit_code == 0, first.output
+            assert "1 installed, 0 skipped" in first.output
+            assert (cfg / "skills" / "demo.toml").exists()
+
+            second = CliRunner().invoke(
+                cli, ["skill", "install-local", "--source", str(src)]
+            )
+            assert second.exit_code == 0, second.output
+            assert "0 installed, 1 skipped" in second.output
+

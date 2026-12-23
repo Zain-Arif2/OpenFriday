@@ -38,13 +38,36 @@ def _get_overlay_dir() -> Path:
     return get_config_dir() / "learning" / "skills"
 
 
+def _find_local_skills_dir() -> Path | None:
+    """Return the repository's ``my_skills/`` directory if present."""
+    candidates = [
+        Path("./my_skills"),
+        Path(__file__).resolve().parents[3] / "my_skills",
+    ]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate.resolve()
+    return None
+
+
 def _get_skill_paths() -> List[Path]:
     paths: List[Path] = []
+    seen: set[str] = set()
+
+    def _add(path: Path) -> None:
+        key = str(path.resolve()) if path.exists() else str(path)
+        if key not in seen:
+            seen.add(key)
+            paths.append(path)
+
     workspace = Path("./skills")
     if workspace.exists():
-        paths.append(workspace)
+        _add(workspace)
     user_dir = get_config_dir() / "skills"
-    paths.append(user_dir)
+    _add(user_dir)
+    local_dir = _find_local_skills_dir()
+    if local_dir is not None:
+        _add(local_dir)
     return paths
 
 
@@ -250,6 +273,61 @@ def _sync_resolver(resolver, console: Console) -> None:
     warning = getattr(resolver, "refresh_warning", "")
     if warning:
         console.print(warning, style="yellow", markup=False)
+
+
+@skill.command("install-local")
+@click.option(
+    "--source",
+    "source_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Directory containing local *.toml skill files (defaults to my_skills/).",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Overwrite existing skill files in the user skills directory.",
+)
+def install_local(source_dir: Path | None, force: bool) -> None:
+    """Copy local ``my_skills/*.toml`` manifests into ``~/.openjarvis/skills/``."""
+    import shutil
+
+    console = Console()
+    src = source_dir.resolve() if source_dir is not None else _find_local_skills_dir()
+    if src is None or not src.is_dir():
+        console.print("[red]No local my_skills/ directory found.[/red]")
+        raise SystemExit(1)
+
+    target_dir = get_config_dir() / "skills"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    files = sorted(src.glob("*.toml"))
+    if not files:
+        console.print(f"[dim]No .toml skill files found in {src}.[/dim]")
+        return
+
+    installed = 0
+    skipped = 0
+    for item in files:
+        dest = target_dir / item.name
+        if dest.exists() and not force:
+            if dest.read_bytes() == item.read_bytes():
+                skipped += 1
+                console.print(f"[dim]Skipped (unchanged):[/dim] {item.name}")
+                continue
+            skipped += 1
+            console.print(
+                f"[yellow]Skipped (exists, use --force to overwrite):[/yellow] "
+                f"{item.name}"
+            )
+            continue
+        shutil.copy2(item, dest)
+        installed += 1
+        console.print(f"[green]Installed:[/green] {dest}")
+    console.print(
+        f"[bold]{installed}[/bold] installed, [bold]{skipped}[/bold] skipped "
+        f"(destination: {target_dir})."
+    )
 
 
 @skill.command("install")
