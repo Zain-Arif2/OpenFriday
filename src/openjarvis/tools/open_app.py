@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat as stat_module
 import subprocess
 import sys
+import time
 import webbrowser
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,74 @@ _NAMED_FOLDER_BANAO = re.compile(
     r"^(.+?)\s+naam\s+ka\s+folder\s+banao(?:\s+aur\s+kholo)?$",
     re.IGNORECASE,
 )
+_BLOCKED_APP_NAMES = {
+    "cmd",
+    "cmd.exe",
+    "command prompt",
+    "powershell",
+    "windows powershell",
+    "powershell ise",
+    "pwsh",
+    "wscript",
+    "cscript",
+    "mshta",
+    "rundll32",
+    "regsvr32",
+    "msiexec",
+    "schtasks",
+    "reg",
+    "windows terminal",
+    "terminal",
+    "regedit",
+    "registry editor",
+    "task manager",
+    "run",
+    "run dialog",
+    "mmc",
+    "services",
+    "services console",
+    "group policy editor",
+    "local group policy editor",
+    "settings",
+    "control panel",
+    "windows security",
+    "windows defender firewall",
+    "user account control",
+}
+_BLOCKED_FILE_SUFFIXES = {
+    ".exe",
+    ".com",
+    ".scr",
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".psm1",
+    ".vbs",
+    ".vbe",
+    ".js",
+    ".jse",
+    ".wsf",
+    ".hta",
+    ".msi",
+    ".msp",
+    ".reg",
+    ".lnk",
+    ".jar",
+    ".py",
+    ".sh",
+    ".dll",
+    ".cpl",
+    ".msc",
+    ".appref-ms",
+    ".url",
+    ".website",
+    ".pif",
+    ".scf",
+    ".gadget",
+}
+_MAX_SEARCH_SECONDS = 0.75
+_MAX_SEARCH_ENTRIES = 5000
+_MAX_FILE_BYTES = 100 * 1024 * 1024
 
 
 def parse_new_folder_shortcut(text: str) -> dict[str, Any] | None:
@@ -72,16 +142,61 @@ def parse_open_shortcut(text: str) -> dict[str, str] | None:
         return None
     if normalized == "gmail" or _DOMAIN.fullmatch(target):
         return {"kind": "url", "target": target}
-    if normalized in _APP_ALIASES or normalized in {
-        "cmd",
-        "powershell",
-        "terminal",
-        "command-prompt",
-    }:
+    if normalized in _APP_ALIASES or _is_blocked_app_name(normalized):
         return {"kind": "app", "target": target}
     if urlsplit(target).scheme:
         return {"kind": "url", "target": target}
+    if not any(separator in target for separator in ("/", "\\")):
+        try:
+            from openjarvis.tools.desktop_apps import StartMenuIndex
+
+            if StartMenuIndex().match(target):
+                return {"kind": "app", "target": target}
+        except (OSError, RuntimeError, ValueError):
+            pass
     return None
+
+
+def _is_blocked_app_name(name: str) -> bool:
+    folded = name.strip().casefold()
+    without_extension = folded.removesuffix(".exe").strip()
+    return (
+        folded in _BLOCKED_APP_NAMES
+        or without_extension in _BLOCKED_APP_NAMES
+        or any(
+            without_extension.startswith(command + " ")
+            for command in (
+                "cmd",
+                "powershell",
+                "pwsh",
+                "wscript",
+                "cscript",
+                "mshta",
+                "rundll32",
+                "regsvr32",
+                "msiexec",
+                "schtasks",
+                "reg",
+                "regedit",
+                "mmc",
+            )
+        )
+        or any(
+            marker in folded
+            for marker in (
+                "powershell",
+                "command prompt",
+                "windows terminal",
+                "task manager",
+                "registry editor",
+                "group policy",
+                "control panel",
+                "windows security",
+                "defender firewall",
+                "user account control",
+            )
+        )
+    )
 
 
 @ToolRegistry.register("open_app")
@@ -96,6 +211,9 @@ class OpenAppTool(BaseTool):
         desktop_level: int = 1,
         allow_actions: bool = False,
         approval_callback: Any = None,
+        recent_items: list[str] | None = None,
+        app_index: Any = None,
+        trusted_apps: Any = None,
     ) -> None:
         default = Path.home() / "working"
         roots = allowed_dirs if allowed_dirs is not None else [default]
@@ -103,6 +221,9 @@ class OpenAppTool(BaseTool):
         self._desktop_level = desktop_level
         self._allow_actions = allow_actions is True
         self._approval_callback = approval_callback
+        self._recent_items = list(recent_items or [])
+        self._app_index = app_index
+        self._trusted_apps = trusted_apps
 
     @property
     def spec(self) -> ToolSpec:
@@ -164,7 +285,9 @@ class OpenAppTool(BaseTool):
             if kind == "url":
                 return self._open_url(target)
             if kind == "folder":
-                return self._open_folder(target)
+                return self._open_folder_target(target)
+            if kind == "file":
+                return self._open_file_target(target)
             return self._result(
                 f"The {kind or 'requested'} action is not available in this phase."
             )
@@ -172,9 +295,30 @@ class OpenAppTool(BaseTool):
             return self._result(f"Could not open target: {exc}")
 
     def _open_app(self, target: str) -> ToolResult:
-        key = _APP_ALIASES.get(target.casefold())
+        normalized = target.strip().casefold()
+        if _is_blocked_app_name(normalized):
+            return self._result(f"App blocked by desktop safety policy: {target}")
+        target_path = Path(target).expanduser()
+        if target_path.is_absolute() or ":\\" in target:
+            if target_path.suffix.casefold() in _BLOCKED_FILE_SUFFIXES:
+                return self._result(
+                    "App blocked: executable paths cannot be launched by name."
+                )
+            try:
+                resolved_target = target_path.resolve(strict=True)
+            except (OSError, RuntimeError):
+                return self._result(f"App not found: {target}")
+            if self._is_blocked_folder(resolved_target) or not self._is_user_path(
+                resolved_target
+            ):
+                return self._result(
+                    "App blocked: system and non-user paths are not allowed."
+                )
+            return self._result("App not found in the Start Menu index: " + target)
+
+        key = _APP_ALIASES.get(normalized)
         if key is None:
-            return self._result(f"App not found in the allowlist: {target}")
+            return self._open_indexed_app(target)
         executable = shutil.which(key)
         if executable is None:
             local_appdata = os.environ.get("LOCALAPPDATA")
@@ -214,6 +358,70 @@ class OpenAppTool(BaseTool):
             return self._result(f"App not found: {target}")
         subprocess.Popen([executable], shell=False)
         return self._result(f"Opened {target}.", True)
+
+    def _open_indexed_app(self, target: str) -> ToolResult:
+        from openjarvis.tools.desktop_apps import StartMenuIndex, TrustedApps
+
+        index = self._app_index or StartMenuIndex()
+        matches = index.match(target)
+        if not matches:
+            return self._result(f"App not found in the Start Menu index: {target}")
+        if len(matches) > 1:
+            options = ", ".join(
+                f"{item.name} ({Path(item.path).parent.name})" for item in matches[:3]
+            )
+            return self._result(
+                f"Several apps match. Which one did you mean: {options}?"
+            )
+        app = matches[0]
+        path = Path(app.path)
+        try:
+            path = path.resolve(strict=True)
+        except OSError:
+            return self._result(f"App shortcut not found: {app.name}")
+        is_start_menu_shortcut = any(
+            path == root.resolve() or path.is_relative_to(root.resolve())
+            for root in index.start_menu_dirs
+        ) and path.suffix.casefold() in {".lnk", ".appref-ms"}
+        if not is_start_menu_shortcut:
+            return self._result(
+                "App blocked: only indexed Start Menu shortcuts launch."
+            )
+        all_users_programs = (
+            Path(os.environ.get("PROGRAMDATA", "C:/ProgramData"))
+            / "Microsoft/Windows/Start Menu/Programs"
+        ).resolve()
+        is_all_users_shortcut = path.is_relative_to(all_users_programs)
+        if self._is_blocked_folder(path) and not is_all_users_shortcut:
+            return self._result("App blocked: system locations are not allowed.")
+        if _is_blocked_app_name(app.name):
+            return self._result(f"App blocked by desktop safety policy: {app.name}")
+
+        trusted = self._trusted_apps or TrustedApps()
+        if not trusted.contains(app.name, str(path)):
+            if self._approval_callback is None:
+                return self._result(
+                    f"Approval required: Open {app.name} ({path})? yes/no/yes, always"
+                )
+            try:
+                choice = self._approval_callback(
+                    f"Open {app.name} ({path})? yes/no/yes, always"
+                )
+            except Exception as exc:
+                return self._result(f"App approval failed: {exc}")
+            normalized = choice.strip().casefold() if isinstance(choice, str) else ""
+            if choice is not True and normalized not in {"yes", "yes, always"}:
+                return self._result(f"App opening not approved: {app.name}.")
+            if normalized == "yes, always":
+                trusted.add(app.name, str(path))
+        try:
+            startfile = getattr(os, "startfile", None)
+            if startfile is None:
+                return self._result("Desktop opening is unsupported on this platform.")
+            startfile(str(path))
+        except OSError as exc:
+            return self._result(f"Could not open {app.name}: {exc}")
+        return self._result(f"Opened {app.name}.", True)
 
     def _open_url(self, target: str) -> ToolResult:
         if any(ch.isspace() for ch in target):
@@ -270,6 +478,228 @@ class OpenAppTool(BaseTool):
         startfile(str(path))
         return self._result(f"Opened {path}.", True)
 
+    def _open_folder_target(self, target: str) -> ToolResult:
+        if self._looks_like_path(target):
+            return self._open_resolved_item(
+                Path(target).expanduser(), is_directory=True
+            )
+        return self._open_searched_target(target, want_directory=True)
+
+    def _open_file_target(self, target: str) -> ToolResult:
+        if self._looks_like_path(target):
+            return self._open_resolved_item(
+                Path(target).expanduser(), is_directory=False
+            )
+        return self._open_searched_target(target, want_directory=False)
+
+    @staticmethod
+    def _looks_like_path(target: str) -> bool:
+        return bool(
+            Path(target).is_absolute() or ":\\" in target or target.startswith("\\\\")
+        )
+
+    def _search_roots(self) -> list[Path]:
+        home = Path.home()
+        if sys.platform == "win32":
+            home = Path(os.environ.get("USERPROFILE", str(home)))
+        roots = [
+            home / "Desktop",
+            home / "Documents",
+            home / "Downloads",
+            home / "Pictures",
+            home / "Videos",
+            home / "Music",
+            home / "working",
+            *self._allowed_dirs,
+        ]
+        roots.extend(Path(item).expanduser() for item in self._recent_items)
+        result: list[Path] = []
+        seen: set[str] = set()
+        for root in roots:
+            try:
+                resolved = root.resolve(strict=True)
+            except OSError:
+                continue
+            key = str(resolved).casefold()
+            if resolved.is_dir() and key not in seen and self._is_user_path(resolved):
+                seen.add(key)
+                result.append(resolved)
+            elif resolved.exists() and key not in seen and self._is_user_path(resolved):
+                seen.add(key)
+                result.append(resolved)
+        return result
+
+    def _open_searched_target(self, target: str, *, want_directory: bool) -> ToolResult:
+        if not target or any(ord(char) < 32 for char in target):
+            return self._result("A valid file or folder name is required.")
+        if ".." in Path(target).parts or target.startswith(("\\\\", "//")):
+            return self._result(
+                "Path blocked: traversal and network paths are not allowed."
+            )
+        if any(separator in target for separator in ("/", "\\")):
+            return self._result(
+                "Use a file or folder name, or provide an absolute path."
+            )
+        if (
+            not want_directory
+            and Path(target).suffix.casefold() in _BLOCKED_FILE_SUFFIXES
+        ):
+            return self._result(
+                f"File blocked: {Path(target).suffix} files cannot be opened."
+            )
+        matches = self._search_items(target, want_directory=want_directory)
+        if not matches:
+            return self._result(
+                f"No matching {'folder' if want_directory else 'file'} found: {target}"
+            )
+        if len(matches) > 1:
+            names = ", ".join(str(path) for path in matches[:5])
+            return self._result(
+                f"Several matches found; which one did you mean? {names}"
+            )
+        return self._open_resolved_item(matches[0], is_directory=want_directory)
+
+    def _search_items(self, query: str, *, want_directory: bool) -> list[Path]:
+        folded = Path(query).name.casefold()
+        deadline = time.monotonic() + _MAX_SEARCH_SECONDS
+        inspected = 0
+        found: list[Path] = []
+        for root in self._search_roots():
+            if root.is_file():
+                candidates = (
+                    [root]
+                    if not want_directory and root.name.casefold() == folded
+                    else []
+                )
+            else:
+                candidates = []
+                try:
+                    for current, dirnames, filenames in os.walk(
+                        root, followlinks=False
+                    ):
+                        if time.monotonic() > deadline:
+                            return self._deduplicate(found)
+                        inspected += 1
+                        if inspected > _MAX_SEARCH_ENTRIES:
+                            return self._deduplicate(found)
+                        dirnames[:] = [
+                            name
+                            for name in dirnames
+                            if not self._is_reparse_point(Path(current) / name)
+                        ]
+                        values = dirnames if want_directory else filenames
+                        for name in values:
+                            inspected += 1
+                            if (
+                                inspected > _MAX_SEARCH_ENTRIES
+                                or time.monotonic() > deadline
+                            ):
+                                return self._deduplicate(found)
+                            path = Path(current) / name
+                            if name.casefold() == folded:
+                                candidates.append(path)
+                        if len(found) + len(candidates) >= 5:
+                            break
+                except OSError:
+                    continue
+            for path in candidates:
+                try:
+                    resolved = path.resolve(strict=True)
+                    if resolved.is_dir() != want_directory or not self._is_user_path(
+                        resolved
+                    ):
+                        continue
+                    if not want_directory and (
+                        resolved.suffix.casefold() in _BLOCKED_FILE_SUFFIXES
+                        or resolved.stat().st_size > _MAX_FILE_BYTES
+                    ):
+                        continue
+                    found.append(resolved)
+                    if len(found) >= 5:
+                        return self._deduplicate(found)
+                except OSError:
+                    continue
+        return self._deduplicate(found)
+
+    @staticmethod
+    def _deduplicate(paths: list[Path]) -> list[Path]:
+        return list(dict.fromkeys(paths))[:5]
+
+    @staticmethod
+    def _is_reparse_point(path: Path) -> bool:
+        try:
+            info = path.lstat()
+        except OSError:
+            return True
+        reparse_attribute = getattr(stat_module, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        return path.is_symlink() or bool(
+            getattr(info, "st_file_attributes", 0) & reparse_attribute
+        )
+
+    def _open_resolved_item(self, path: Path, *, is_directory: bool) -> ToolResult:
+        if ".." in path.parts or str(path).startswith(("\\\\", "//")):
+            return self._result(
+                "Path blocked: traversal and network paths are not allowed."
+            )
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError:
+            return self._result(
+                f"{'Folder' if is_directory else 'File'} not found: {path}"
+            )
+        if resolved.is_dir() != is_directory:
+            return self._result(
+                f"{'Folder' if is_directory else 'File'} not found: {path}"
+            )
+        if self._is_blocked_folder(resolved) or not self._is_user_path(resolved):
+            return self._result(
+                "Path blocked: system and profile locations are not allowed."
+            )
+        if not is_directory:
+            if resolved.suffix.casefold() in _BLOCKED_FILE_SUFFIXES:
+                return self._result(
+                    f"File blocked: {resolved.suffix} files cannot be opened."
+                )
+            try:
+                if resolved.stat().st_size > _MAX_FILE_BYTES:
+                    return self._result(
+                        "File blocked: files larger than 100 MB are not opened."
+                    )
+            except OSError:
+                return self._result(f"File not found: {resolved}")
+        roots = self._search_roots()
+        inside_search = any(
+            resolved == root or resolved.is_relative_to(root) for root in roots
+        )
+        if not inside_search:
+            if self._approval_callback is None:
+                return self._result(f"Approval required: Open {resolved}? yes/no")
+            try:
+                approved = self._approval_callback(f"Open {resolved}? yes/no")
+            except Exception as exc:
+                return self._result(f"Path approval failed: {exc}")
+            if approved is not True and not (
+                isinstance(approved, str)
+                and approved.strip().casefold() in {"yes", "yes, always"}
+            ):
+                return self._result(f"Opening path not approved: {resolved}")
+        try:
+            startfile = getattr(os, "startfile", None)
+            if startfile is None:
+                return self._result("Desktop opening is unsupported on this platform.")
+            startfile(str(resolved))
+        except OSError as exc:
+            return self._result(f"Could not open {resolved}: {exc}")
+        return self._result(f"Opened {resolved}.", True)
+
+    @staticmethod
+    def _is_user_path(path: Path) -> bool:
+        try:
+            home = Path(os.environ.get("USERPROFILE", str(Path.home()))).resolve()
+            return path == home or path.is_relative_to(home)
+        except (OSError, ValueError):
+            return False
+
     def _create_folder(
         self,
         name: str,
@@ -318,7 +748,9 @@ class OpenAppTool(BaseTool):
             approved = self._approval_callback(approval_prompt)
         except Exception as exc:
             return self._result(f"Folder creation approval failed: {exc}")
-        if approved is not True:
+        if approved is not True and not (
+            isinstance(approved, str) and approved.strip().casefold() == "yes"
+        ):
             return self._result(f"Folder creation not approved: {folder_path}.")
 
         try:

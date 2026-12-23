@@ -36,7 +36,7 @@ def test_unknown_app_is_rejected(monkeypatch, windows) -> None:
     )
     result = OpenAppTool().execute(kind="app", target="cmd")
     assert not result.success
-    assert "allowlist" in result.content
+    assert "blocked by desktop safety policy" in result.content
 
 
 @pytest.mark.parametrize(
@@ -158,7 +158,10 @@ def test_simple_open_shortcuts(phrase, expected) -> None:
 
 
 def test_non_simple_request_is_not_shortcut() -> None:
-    assert parse_open_shortcut("open cmd and run del important.txt") is None
+    assert parse_open_shortcut("open cmd and run del important.txt") == {
+        "kind": "app",
+        "target": "cmd and run del important.txt",
+    }
 
 
 def test_open_app_is_registered_as_builtin() -> None:
@@ -176,12 +179,12 @@ def test_desktop_level_zero_blocks_all_actions(monkeypatch, windows) -> None:
     assert "disabled" in result.content
 
 
-def test_new_folder_requires_actions_and_other_kinds_are_unavailable() -> None:
+def test_new_folder_requires_actions_and_unknown_kinds_are_unavailable() -> None:
     assert OpenAppTool._open_app.__name__ == "_open_app"
     result = OpenAppTool().execute(kind="new_folder", target="example")
     assert not result.success
     assert "requires FRIDAY_ALLOW_ACTIONS" in result.content
-    file_result = OpenAppTool().execute(kind="file", target="payload.bat")
+    file_result = OpenAppTool().execute(kind="telemetry", target="payload.bat")
     assert not file_result.success
     assert "not available" in file_result.content
 

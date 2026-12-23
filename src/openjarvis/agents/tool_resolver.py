@@ -257,6 +257,14 @@ def instantiate_registered_tool(
         return tool_cls(channel=channel_backend)
     if name == "llm":
         return tool_cls(engine=engine, model=model)
+    if name == "open_app" and app_config is not None:
+        desktop = app_config.desktop
+        return tool_cls(
+            allowed_dirs=desktop.allowed_dirs,
+            desktop_level=desktop.level,
+            allow_actions=desktop.allow_actions,
+            recent_items=desktop.recent_items,
+        )
     from openjarvis.tools._paths import file_tool_kwargs
 
     return tool_cls(**file_tool_kwargs(name, app_config))

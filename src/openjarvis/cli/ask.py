@@ -368,6 +368,7 @@ def _build_tools(
                     desktop_level=desktop.level,
                     allow_actions=desktop.allow_actions,
                     approval_callback=approval_callback,
+                    recent_items=desktop.recent_items,
                 )
             )
         elif name in {"file_read", "file_write", "apply_patch", "browser_screenshot"}:
@@ -394,6 +395,25 @@ def _make_confirm_callback(yes: bool) -> Callable[[str], bool] | None:
             return click.confirm(prompt, default=False, err=True)
 
     return confirm
+
+
+def _make_desktop_approval_callback(yes: bool):
+    """Ask separately for desktop launches, including the one-time trust choice."""
+    if yes:
+        return lambda _prompt: "yes"
+    if not (sys.stdin and sys.stdin.isatty() and sys.stderr and sys.stderr.isatty()):
+        return None
+
+    def approve(prompt: str) -> str:
+        return click.prompt(
+            prompt,
+            type=click.Choice(["yes", "no", "yes, always"], case_sensitive=False),
+            default="no",
+            show_choices=True,
+            err=True,
+        )
+
+    return approve
 
 
 def _run_agent(
@@ -427,6 +447,7 @@ def _run_agent(
     agent_cls = AgentRegistry.get(agent_name)
     accepts_tools = getattr(agent_cls, "accepts_tools", False)
     confirm_callback = _make_confirm_callback(yes)
+    desktop_approval_callback = _make_desktop_approval_callback(yes)
 
     # Build tools — local registry tools + MCP server tools from config
     # (#461 — MCP tools were silently dropped because ask.py only used
@@ -441,7 +462,7 @@ def _run_agent(
             config,
             engine,
             model_name,
-            approval_callback=None if yes else confirm_callback,
+            approval_callback=desktop_approval_callback,
         )
 
     # MCP tools from config.tools.mcp.servers. Loaded regardless of

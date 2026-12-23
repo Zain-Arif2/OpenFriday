@@ -114,7 +114,7 @@ class TestJarvisAsk:
         with patch("openjarvis.sdk.get_engine", return_value=("mock", engine)):
             assistant = Jarvis(config=cfg, model="test-model")
             result = assistant.ask("open cmd", agent="orchestrator")
-            assert "allowlist" in result
+            assert "blocked by desktop safety policy" in result
             assert engine.generate.call_count == 0
             assistant.close()
 

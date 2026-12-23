@@ -107,7 +107,18 @@ def _build_serve_tools(
             continue
         tool_cls = ToolRegistry.get(name)
         if isinstance(tool_cls, type) and issubclass(tool_cls, BaseTool):
-            tools.append(tool_cls(**file_tool_kwargs(name, config)))
+            if name == "open_app":
+                desktop = config.desktop
+                tools.append(
+                    tool_cls(
+                        allowed_dirs=desktop.allowed_dirs,
+                        desktop_level=desktop.level,
+                        allow_actions=desktop.allow_actions,
+                        recent_items=desktop.recent_items,
+                    )
+                )
+            else:
+                tools.append(tool_cls(**file_tool_kwargs(name, config)))
         elif isinstance(tool_cls, BaseTool):
             tools.append(tool_cls)
 

@@ -100,6 +100,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli._bootstrap import bootstrap_cmd
     from openjarvis.cli.add_cmd import add
     from openjarvis.cli.agent_cmd import agent
+    from openjarvis.cli.apps_cmd import apps
     from openjarvis.cli.ask import ask
     from openjarvis.cli.bench_cmd import bench
     from openjarvis.cli.channel_cmd import channel
@@ -138,6 +139,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
 
     cli.add_command(init, "init")
     cli.add_command(ask, "ask")
+    cli.add_command(apps, "apps")
     cli.add_command(chat, "chat")
     cli.add_command(listen, "listen")
     cli.add_command(serve, "serve")

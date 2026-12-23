@@ -281,3 +281,23 @@ def test_serve_injects_memory_and_channel_backends_into_resolved_tools(
     for name in ("memory_store", "memory_search", "retrieval"):
         assert channel_tools[name]._backend is memory_backend
     assert channel_tools["channel_send"]._channel is channel_backend
+
+
+def test_serve_open_app_uses_desktop_config() -> None:
+    from openjarvis.cli.serve import _build_serve_tools
+
+    _repopulate_cli_registries()
+    config = JarvisConfig()
+    config.agent.tools = "open_app"
+    config.desktop.level = 0
+    config.desktop.allow_actions = True
+    config.desktop.allowed_dirs = ["C:/Friday"]
+    config.desktop.recent_items = ["C:/Users/pc/Documents/recent.txt"]
+
+    tools = _build_serve_tools(config, engine=object(), model_name="test-model")
+    open_app = next(tool for tool in tools if tool.spec.name == "open_app")
+
+    assert open_app.tool_id == "open_app"
+    assert open_app._desktop_level == 0
+    assert open_app._allow_actions is True
+    assert open_app._recent_items == config.desktop.recent_items

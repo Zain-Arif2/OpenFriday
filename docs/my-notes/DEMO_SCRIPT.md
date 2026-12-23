@@ -1,8 +1,8 @@
 # OpenFriday three-minute demo
 
-## Desktop control voice demo (Phase 2)
+## Desktop control voice demo (Phase 3)
 
-Say: “Friday, open Chrome.” Wait for a successful tool result and spoken confirmation. Then say: “Friday, open Gmail.” Say: “Friday, create a folder called Demo Notes and open it.” Friday must speak the full path and wait for a spoken “yes” before creating it. Finally say: “Friday, open cmd”; Friday should report that the app is outside the allowlist. Simple app, URL and folder-create phrases are routed directly to `open_app` before model inference. A real voice recording is **not run** until microphone and STT/TTS setup is available.
+Say: “Friday, open Chrome.” Then say: “Friday, open Gmail.” Choose a non-default app from `friday apps list`, say its name, show the resolved shortcut path and answer “yes, always.” Show `friday apps trust list`. Say: “Friday, open my OpenFriday project folder” and ask for a filename in Documents. Then say: “Friday, create a folder called Demo Notes and open it”; Friday speaks the full path and waits for spoken “yes.” Finish with “Friday, open cmd” and then “Friday, open payload.bat”; both must be refused. Simple app, URL and folder-create phrases are routed directly before model inference. A real voice recording is **not run** until microphone and STT/TTS setup is available.
 
 Use the repository root as the working directory. Before the demo, make sure `OPENROUTER_API_KEY` is set in the shell environment and set `GITHUB_USER=Zain-Arif2`. Keep the key out of source files. This script uses OpenRouter model `openrouter/google/gemma-4-26b-a4b-it:free` for chat, tool, and standup demos. The first command installs example skills for the current Windows user; use the POSIX alternative shown in the README on macOS/Linux.
 

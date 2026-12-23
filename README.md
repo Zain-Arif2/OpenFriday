@@ -16,15 +16,18 @@ OpenFriday is a personal assistant built on the OpenJarvis framework. It runs lo
 | Spoken `ask` answers | `friday ask --speak` reads a one-shot answer aloud using the existing speech stack. |
 | `friday standup` | Runs `dev_standup` and speaks the briefing; `--no-speak` prints it only. |
 | Scheduled standup | Uses the built-in scheduler to run the standup on weekdays at 09:00 in the selected IANA timezone. |
-| `open_app` tool | Opens six allowlisted Windows apps and safe URLs, opens existing allowed folders, and creates one approved folder when actions are enabled. |
+| `open_app` tool | Opens trusted Windows apps, approved Start Menu apps, safe URLs, and user files/folders; creates one approved folder when actions are enabled. |
+| `friday apps` | Refreshes and lists Start Menu shortcuts and manages saved app approvals. |
 
 ## Desktop control
 
-The Friday preset enables `open_app`. It opens Chrome, Edge, Notepad, Calculator, VS Code, and Explorer by fixed aliases, accepts `http`/`https` URLs and bare domains (including `gmail`), and opens existing folders beneath the configured allowlist. App launches use fixed executable names or known install paths and a list of arguments with shell execution disabled. Folder paths are resolved and checked against the allowlist, including symlink escapes. Non-Windows systems return an unsupported-platform result.
+The Friday preset enables `open_app` on Windows. Chrome, Edge, Notepad, Calculator, VS Code, and Explorer are trusted built-in aliases. Other installed apps are matched from read-only user and all-users Start Menu Programs shortcuts. The index is cached for five minutes; refresh or inspect it with `friday apps refresh` and `friday apps list`. Exact and case-insensitive matches are preferred, then high-confidence fuzzy matches; ambiguous matches ask you to choose. A new app needs approval before launch. Choose `yes, always` to save that shortcut in the per-user trusted-app list, then manage it with `friday apps trust list` or `friday apps trust remove <name>`.
+
+File and folder names are searched only in Desktop, Documents, Downloads, Pictures, Videos, Music, the configured working directories, and optional `[desktop].recent_items` entries. Search is bounded by time and item count and reports at most five matches. An explicit path elsewhere in the current user's profile needs approval. Resolved paths are checked for traversal, symlink escapes into blocked locations, disallowed file types, and files larger than 100 MB. Files launch only through `os.startfile` after these checks; apps launch through a resolved Start Menu shortcut. URLs accept `http`/`https` and bare domains (including `gmail`). No arbitrary command line is passed to a shell. Non-Windows systems return an unsupported-platform result.
 
 Simple requests such as `open chrome`, `open gmail`, `open example.com`, `chrome kholo`, and `gmail open karo` are recognized before model inference when the orchestrator has `open_app` enabled. Folder-create phrases such as `create a folder called Demo Notes`, `make a folder named Demo Notes`, and `folder banao Demo Notes` are routed the same way. Other phrasing goes through the selected agent, which can still call the tool. The same routing is used by `friday ask`, `friday chat`, and `friday listen`; voice input and spoken output need working STT/TTS backends.
 
-Desktop policy is read from the `[desktop]` config section, with `FRIDAY_DESKTOP_LEVEL` and `FRIDAY_ALLOW_ACTIONS` environment overrides. The default desktop level is 1; level 0 disables desktop actions. Folder creation requires actions to be enabled and explicit approval showing the full resolved path. Voice mode speaks that path and accepts only a spoken `yes`. `FRIDAY_ASK_BEFORE_RISKY` cannot disable approval requirements. File opening, arbitrary installed-app discovery, app trust and app-launch approval prompts are not implemented. No shell commands, file deletion, moving, renaming, or editing of existing files are provided.
+Desktop policy is read from the `[desktop]` config section, with `FRIDAY_DESKTOP_LEVEL` and `FRIDAY_ALLOW_ACTIONS` environment overrides. The default desktop level is 1; level 0 disables desktop actions. Folder creation requires actions to be enabled and explicit approval showing the full resolved path. Voice mode speaks that path and accepts only a spoken `yes`. `FRIDAY_ASK_BEFORE_RISKY` cannot disable approval requirements. Blocked apps include command interpreters, Windows Terminal, registry tools, Task Manager, Run, MMC, Services, Group Policy Editor, Settings, and Control Panel. No shell commands, file deletion, moving, renaming, or editing of existing files are provided.
 
 ## Install
 
@@ -53,7 +56,7 @@ Set these environment variables when needed:
 | `OPENJARVIS_HOME` | Optional override for OpenFriday's config, task, and user skill directory. |
 | `JARVIS_NUM_CTX` | Optional Ollama context override; the Friday preset defaults to 4096 tokens. |
 | `FRIDAY_DESKTOP_LEVEL` | Desktop capability level. Level 0 disables desktop opening; the preset uses level 1. |
-| `FRIDAY_ALLOW_ACTIONS` | Gates future actions that create or change data; folder creation is not implemented in Phase 1. |
+| `FRIDAY_ALLOW_ACTIONS` | Must be enabled before Friday can create a new folder; approval is still required. |
 | `FRIDAY_ASK_BEFORE_RISKY` | Risky actions always require approval; this requirement cannot be disabled. |
 
 The task list is stored in `tasks.json` under the configured OpenFriday data directory. GitHub requests use the GitHub API and need internet access.

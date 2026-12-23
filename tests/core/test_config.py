@@ -34,6 +34,7 @@ class TestDefaults:
         assert cfg.desktop.level == 1
         assert cfg.desktop.allow_actions is False
         assert cfg.desktop.ask_before_risky is True
+        assert cfg.desktop.recent_items == []
 
     def test_desktop_environment_overrides_toml_and_keeps_approval_required(
         self, tmp_path, monkeypatch
@@ -41,7 +42,8 @@ class TestDefaults:
         config_path = tmp_path / "config.toml"
         config_path.write_text(
             "[desktop]\nlevel = 3\nallow_actions = false\n"
-            'ask_before_risky = false\nallowed_dirs = ["C:/Friday"]\n',
+            'ask_before_risky = false\nallowed_dirs = ["C:/Friday"]\n'
+            'recent_items = ["C:/Friday/recent.txt"]\n',
             encoding="utf-8",
         )
         monkeypatch.setenv("FRIDAY_DESKTOP_LEVEL", "0")
@@ -56,6 +58,7 @@ class TestDefaults:
         assert cfg.desktop.allow_actions is True
         assert cfg.desktop.ask_before_risky is True
         assert cfg.desktop.allowed_dirs == ["C:/Friday"]
+        assert cfg.desktop.recent_items == ["C:/Friday/recent.txt"]
 
     def test_engine_config_defaults(self) -> None:
         ec = EngineConfig()

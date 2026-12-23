@@ -1128,6 +1128,7 @@ class DesktopConfig:
     allowed_dirs: list[str] = field(
         default_factory=lambda: [str(Path.home() / "working")]
     )
+    recent_items: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)

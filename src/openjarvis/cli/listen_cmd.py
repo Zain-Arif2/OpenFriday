@@ -79,7 +79,8 @@ def listen_loop(
             try:
                 from openjarvis.tools.open_app import parse_new_folder_shortcut
 
-                if parse_new_folder_shortcut(command) is None:
+                has_open_app = "open_app" in (tools or [])
+                if parse_new_folder_shortcut(command) is None and not has_open_app:
                     response = ask_fn(command, agent=agent, tools=tools)
                 else:
 
@@ -89,6 +90,8 @@ def listen_loop(
                         if not isinstance(answer, str):
                             return False
                         normalized = re.sub(r"[.!?,;:]+$", "", answer.strip())
+                        if normalized.casefold() == "yes, always":
+                            return "yes, always"
                         return normalized.casefold() == "yes"
 
                     response = ask_fn(

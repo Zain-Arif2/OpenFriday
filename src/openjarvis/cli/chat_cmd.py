@@ -257,8 +257,17 @@ def chat(
                             f"[yellow]Confirm:[/yellow] {prompt} [y/N] ",
                             end="",
                         )
-                        ans = input().strip().lower()
-                        return ans in ("y", "yes")
+                        return input().strip().lower() in ("y", "yes")
+
+                    def _desktop_confirm(prompt: str) -> str:
+                        return click.prompt(
+                            prompt,
+                            type=click.Choice(
+                                ["yes", "no", "yes, always"], case_sensitive=False
+                            ),
+                            default="no",
+                            show_choices=True,
+                        )
 
                     tool_names_list = resolve_tool_names(
                         tools,
@@ -283,7 +292,8 @@ def chat(
                                                 allowed_dirs=config.desktop.allowed_dirs,
                                                 desktop_level=config.desktop.level,
                                                 allow_actions=config.desktop.allow_actions,
-                                                approval_callback=_confirm,
+                                                approval_callback=_desktop_confirm,
+                                                recent_items=config.desktop.recent_items,
                                             )
                                         )
                                     else:

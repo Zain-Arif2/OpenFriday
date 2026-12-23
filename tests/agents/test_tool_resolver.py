@@ -310,3 +310,28 @@ def test_mcp_tools_can_be_disabled_per_agent() -> None:
 
     assert [tool.spec.name for tool in resolved.instances] == ["shared"]
     assert resolved.mcp_clients == []
+
+
+def test_open_app_uses_desktop_config_from_agent_resolver() -> None:
+    from types import SimpleNamespace
+
+    from openjarvis.tools.open_app import OpenAppTool
+
+    desktop = SimpleNamespace(
+        allowed_dirs=["C:/Friday"],
+        level=0,
+        allow_actions=True,
+        recent_items=["C:/Users/pc/Documents/recent.txt"],
+    )
+    tool = tool_resolver.instantiate_registered_tool(
+        OpenAppTool,
+        "open_app",
+        engine=object(),
+        model="test-model",
+        app_config=SimpleNamespace(desktop=desktop),
+    )
+
+    assert tool._allowed_dirs[0].as_posix().endswith("C:/Friday")
+    assert tool._desktop_level == 0
+    assert tool._allow_actions is True
+    assert tool._recent_items == desktop.recent_items
