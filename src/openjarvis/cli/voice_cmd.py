@@ -70,10 +70,14 @@ def test_voice(mic: bool, debug: bool) -> None:
                     tts = type(tts)(model=selected)
                     voice_id = ""
             console.print(f"TTS model: {tts.model}")
-        console.print("TTS requested format: wav")
+        requested_format = "mp3" if tts.backend_id == "openrouter_tts" else "wav"
+        console.print(f"TTS requested format: {requested_format}")
         start = time.perf_counter()
         result = tts.synthesize(
-            "Hello, I am Friday.", voice_id=voice_id, speed=speed, output_format="wav"
+            "Hello, I am Friday.",
+            voice_id=voice_id,
+            speed=speed,
+            output_format=requested_format,
         )
         elapsed = time.perf_counter() - start
         console.print(
