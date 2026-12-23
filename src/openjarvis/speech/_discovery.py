@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 # Priority order: local first, then cloud
 DISCOVERY_ORDER = [
     "faster-whisper",
+    "openrouter",
     "openai",
     "deepgram",
 ]
@@ -38,6 +39,11 @@ def _create_backend(
             )
         elif key == "openai":
             api_key = os.environ.get("OPENAI_API_KEY", "")
+            if not api_key:
+                return None
+            return backend_cls(api_key=api_key)
+        elif key == "openrouter":
+            api_key = os.environ.get("OPENROUTER_API_KEY", "")
             if not api_key:
                 return None
             return backend_cls(api_key=api_key)

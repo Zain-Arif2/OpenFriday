@@ -13,6 +13,21 @@ from rich.markup import escape
 logger = logging.getLogger(__name__)
 
 VOICE_EXIT = object()
+_OPENROUTER_NOTICE_SHOWN = False
+_NOTICE_LOCK = threading.Lock()
+
+
+def _openrouter_notice(console: Any) -> None:
+    global _OPENROUTER_NOTICE_SHOWN
+    with _NOTICE_LOCK:
+        if _OPENROUTER_NOTICE_SHOWN:
+            return
+        _OPENROUTER_NOTICE_SHOWN = True
+    console.print(
+        "Your voice and replies are sent to OpenRouter and the selected provider "
+        "for speech processing."
+    )
+
 
 # Replies are spoken sentence by sentence so playback can start after the
 # first chunk is synthesized instead of after the whole reply. Fragments
@@ -226,6 +241,9 @@ def record_voice(
         )
         return VOICE_EXIT
 
+    if getattr(backend, "backend_id", "") == "openrouter":
+        _openrouter_notice(console)
+
     console.print("[dim cyan]Listening… (speak now, stops on silence)[/dim cyan]")
     try:
         audio_bytes = record_until_silence()
@@ -272,6 +290,8 @@ def speak(text: str, console: Any, session: VoiceSession | None = None) -> None:
     chunks = _split_for_speech(text)
     while (backend := active_session.get_tts_backend()) is not None:
         try:
+            if getattr(backend, "backend_id", "") == "openrouter_tts":
+                _openrouter_notice(console)
             synth_kwargs = active_session.synth_kwargs_for(backend, console)
             # Only the first chunk decides whether this backend works; once it
             # is playing, falling back would restart the reply from the top.

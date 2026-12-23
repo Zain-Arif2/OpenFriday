@@ -45,3 +45,12 @@ Set `FRIDAY_DESKTOP_LEVEL` to `0` and confirm opening and folder creation are di
 
 Install speech dependencies with `uv sync --extra speech`. Configure an available STT backend and microphone for `listen`; spoken replies also require a working TTS backend. If there is no STT backend or mic, the CLI should show a clear error and exit cleanly.
 
+### OpenRouter voice
+
+1. Set `OPENROUTER_API_KEY` in the same terminal used to start the server. Optionally set `OPENROUTER_TTS_MODEL` and `OPENROUTER_STT_MODEL` to IDs from the OpenRouter speech model catalogs.
+2. Configure `speech.tts_backend = "openrouter_tts"` and `speech.backend = "openrouter"`, restart the server, then run `uv run friday voice test`.
+3. Run `uv run friday voice test --mic`, then try the GUI microphone and spoken reply. Confirm no audio or transcript file is created.
+4. With an invalid key, confirm a safe 401 message. With an account without credits, confirm a 402 message.
+
+Real OpenRouter key, microphone, speaker and no-credit account checks are **not run** by mocks.
+

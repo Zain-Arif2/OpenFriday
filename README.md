@@ -178,6 +178,12 @@ In the web GUI, hold Space while the page (not a text field) is focused, or hold
 
 To refresh the orb after an update, press Ctrl+F5. If an older PWA shell remains, open DevTools → Application → Service Workers, unregister the worker, then reload.
 
+## Voice with OpenRouter
+
+OpenRouter provides cloud speech input and output using `OPENROUTER_API_KEY` in the API server environment. The default TTS model is `qwen/qwen-audio-3.1-tts-next` (speech output with model-default voice); the default STT model is `openai/whisper-1`. Override them with `OPENROUTER_TTS_MODEL` and `OPENROUTER_STT_MODEL`. Current models are listed at `https://openrouter.ai/api/v1/audio/speech/models` and `https://openrouter.ai/api/v1/audio/transcriptions/models`.
+
+Install with `uv sync --extra dev --extra server --extra speech --extra inference-cloud`. Set `[speech] tts_backend = "openrouter_tts"` and `[speech] backend = "openrouter"` to force OpenRouter. Automatic discovery keeps local Faster Whisper and Kokoro first. Provider pricing varies and cloud speech adds network latency. Audio and transcripts are held in memory only, not saved or logged. Continuous wake-word listening requires local STT; use push-to-talk or the GUI mic button for cloud STT. The CLI shows a notice before using OpenRouter speech. Run `uv run friday voice test` to synthesize/play a sample, or add `--mic` to record and transcribe three seconds.
+
 ## More detail
 
 - [Architecture notes](docs/my-notes/ARCHITECTURE.md)

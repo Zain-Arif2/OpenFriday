@@ -46,6 +46,22 @@ def test_auto_discovery_priority():
     assert DISCOVERY_ORDER[0] == "faster-whisper"
     assert "openai" in DISCOVERY_ORDER
     assert "deepgram" in DISCOVERY_ORDER
+    assert DISCOVERY_ORDER.index("faster-whisper") < DISCOVERY_ORDER.index("openrouter")
+
+
+def test_explicit_openrouter_backend_is_selected(monkeypatch):
+    from openjarvis.speech._discovery import get_speech_backend
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "mock-secret")
+    config = JarvisConfig()
+    config.speech.backend = "openrouter"
+    backend = MagicMock(backend_id="openrouter")
+    backend.health.return_value = True
+    with patch(
+        "openjarvis.speech._discovery._create_backend", return_value=backend
+    ) as create:
+        assert get_speech_backend(config) is backend
+    create.assert_called_once_with("openrouter", config)
 
 
 def test_auto_discovery_skips_unhealthy_backend() -> None:
@@ -61,13 +77,14 @@ def test_auto_discovery_skips_unhealthy_backend() -> None:
 
     with patch(
         "openjarvis.speech._discovery._create_backend",
-        side_effect=[unhealthy, healthy],
+        side_effect=[unhealthy, None, healthy],
     ) as create:
         result = get_speech_backend(config)
 
     assert result is healthy
     assert create.call_args_list == [
         call("faster-whisper", config),
+        call("openrouter", config),
         call("openai", config),
     ]
 
@@ -84,7 +101,7 @@ def test_auto_discovery_continues_when_health_check_raises() -> None:
 
     with patch(
         "openjarvis.speech._discovery._create_backend",
-        side_effect=[broken, healthy],
+        side_effect=[broken, None, healthy],
     ):
         assert get_speech_backend(config) is healthy
 

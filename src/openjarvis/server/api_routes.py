@@ -1054,7 +1054,21 @@ async def speech_health(request: Request):
     """Check if a speech backend is available."""
     backend = getattr(request.app.state, "speech_backend", None)
     if backend is None:
-        return {"available": False, "reason": "No speech backend configured"}
+        import os
+
+        configured = getattr(getattr(request.app.state, "config", None), "speech", None)
+        if getattr(configured, "backend", "") in {
+            "openrouter",
+            "auto",
+        } and not os.environ.get("OPENROUTER_API_KEY"):
+            reason = "OPENROUTER_API_KEY is not set in the server environment"
+        else:
+            reason = "No speech backend configured"
+        return {
+            "available": False,
+            "backend": getattr(configured, "backend", "auto"),
+            "reason": reason,
+        }
     try:
         available = backend.health()
         reason = None
@@ -1071,6 +1085,7 @@ async def speech_health(request: Request):
     return {
         "available": available,
         "backend": backend.backend_id,
+        **({"model": backend.model} if hasattr(backend, "model") else {}),
         **({"reason": reason} if reason else {}),
     }
 
@@ -1197,7 +1212,30 @@ async def tts_health(request: Request):
     """Report whether voice output is available, and with which voice."""
     backend = await _resolve_tts_backend(request)
     if backend is None:
-        return {"available": False, "reason": "No text-to-speech backend available"}
+        import os
+
+        config = getattr(request.app.state, "config", None)
+        speech = getattr(config, "speech", None)
+        preferred = getattr(speech, "tts_backend", "")
+        if preferred in {"openrouter_tts", "kokoro", "auto", ""} and not os.environ.get(
+            "OPENROUTER_API_KEY"
+        ):
+            reason = "OPENROUTER_API_KEY is not set in the server environment"
+        else:
+            reason = "No text-to-speech backend available"
+        return {
+            "available": False,
+            "backend": preferred or None,
+            "model": os.environ.get(
+                "OPENROUTER_TTS_MODEL", "qwen/qwen-audio-3.1-tts-next"
+            )
+            if preferred in {"openrouter_tts", "kokoro", "auto", ""}
+            else None,
+            "voice_id": ""
+            if preferred in {"openrouter_tts", "kokoro", "auto", ""}
+            else None,
+            "reason": reason,
+        }
 
     voice_id, speed = _tts_voice_and_speed(request, backend)
     return {
@@ -1205,6 +1243,11 @@ async def tts_health(request: Request):
         "backend": getattr(backend, "backend_id", ""),
         "voice_id": voice_id,
         "speed": speed,
+        **(
+            {"model": backend.model}
+            if getattr(backend, "backend_id", "") == "openrouter_tts"
+            else {}
+        ),
     }
 
 

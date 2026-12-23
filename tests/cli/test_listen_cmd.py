@@ -85,6 +85,24 @@ def test_ignores_transcript_without_wake_word_then_answers() -> None:
     assert speak.call_args.args[0] == "The answer is 42."
 
 
+def test_wake_loop_does_not_record_with_openrouter_stt_before_wake_phrase() -> None:
+    backend = Mock(backend_id="openrouter")
+    session = Mock()
+    session.get_stt_backend.return_value = backend
+    record = Mock()
+    listen_loop(
+        Console(quiet=True),
+        session,
+        "friday",
+        "orchestrator",
+        None,
+        record_fn=record,
+        ask_fn=Mock(),
+        speak_fn=Mock(),
+    )
+    record.assert_not_called()
+
+
 def test_wake_word_alone_prompts_and_accepts_follow_up_without_wake() -> None:
     ask, speak = Mock(return_value="Done."), Mock()
     _run_loop(["Hey Friday", "create a task to call Sam", VOICE_EXIT], ask, speak)

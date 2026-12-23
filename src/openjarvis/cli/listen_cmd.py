@@ -52,6 +52,19 @@ def listen_loop(
         assistant = Jarvis()
         ask_fn = assistant.ask
 
+    # Continuous wake-word audio must be transcribed locally. Never send ambient
+    # recordings to cloud STT before a local wake phrase has been recognized.
+    try:
+        wake_backend = session.get_stt_backend()
+    except Exception:
+        wake_backend = None
+    if getattr(wake_backend, "backend_id", "") == "openrouter":
+        console.print(
+            "[red]Wake-word listening requires local STT. Use friday talk or the "
+            "mic button for cloud STT.[/red]"
+        )
+        return
+
     console.print(
         f"[dim]Waiting for '{wake_word}'... Say 'stop listening' to exit.[/dim]"
     )
