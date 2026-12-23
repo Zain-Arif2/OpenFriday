@@ -132,6 +132,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli.serve import serve
     from openjarvis.cli.skill_cmd import skill
     from openjarvis.cli.standup_cmd import standup
+    from openjarvis.cli.talk_cmd import talk
     from openjarvis.cli.telemetry_cmd import telemetry
     from openjarvis.cli.tool_cmd import tool
     from openjarvis.cli.vault_cmd import vault
@@ -142,6 +143,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     cli.add_command(apps, "apps")
     cli.add_command(chat, "chat")
     cli.add_command(listen, "listen")
+    cli.add_command(talk, "talk")
     cli.add_command(serve, "serve")
     cli.add_command(model, "model")
     cli.add_command(memory, "memory")
