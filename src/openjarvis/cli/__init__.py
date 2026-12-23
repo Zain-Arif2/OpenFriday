@@ -106,6 +106,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli.channel_cmd import channel
     from openjarvis.cli.channels_cmd import channels
     from openjarvis.cli.chat_cmd import chat
+    from openjarvis.cli.cloud_cmd import cloud
     from openjarvis.cli.compose_cmd import compose
     from openjarvis.cli.config_cmd import config
     from openjarvis.cli.connect_cmd import connect
@@ -133,6 +134,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli.skill_cmd import skill
     from openjarvis.cli.standup_cmd import standup
     from openjarvis.cli.talk_cmd import talk
+    from openjarvis.cli.task_cmd import task
     from openjarvis.cli.telemetry_cmd import telemetry
     from openjarvis.cli.tool_cmd import tool
     from openjarvis.cli.vault_cmd import vault
@@ -156,6 +158,8 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     cli.add_command(channels, "channels")
     cli.add_command(scheduler, "scheduler")
     cli.add_command(standup, "standup")
+    cli.add_command(task, "task")
+    cli.add_command(cloud, "cloud")
     cli.add_command(doctor, "doctor")
     cli.add_command(agent, "agents")
     cli.add_command(workflow, "workflow")

@@ -369,6 +369,7 @@ def _build_tools(
                     allow_actions=desktop.allow_actions,
                     approval_callback=approval_callback,
                     recent_items=desktop.recent_items,
+                    folder_aliases=getattr(desktop, "folder_aliases", None),
                 )
             )
         elif name in {"file_read", "file_write", "apply_patch", "browser_screenshot"}:
@@ -416,6 +417,34 @@ def _make_desktop_approval_callback(yes: bool):
     return approve
 
 
+_WEAK_LOCAL_MODEL_MARKERS = (
+    ":0.5b",
+    ":0.6b",
+    ":0.8b",
+    ":1b",
+    ":1.5b",
+    "qwen3.5:0.8b",
+)
+
+
+def _is_weak_local_model(model_name: str) -> bool:
+    """Return True for tiny local models known to struggle with tool calling."""
+    folded = (model_name or "").strip().casefold()
+    if not folded or "/" in folded:
+        return False
+    return any(marker in folded for marker in _WEAK_LOCAL_MODEL_MARKERS)
+
+
+def _maybe_warn_weak_tool_model(model_name: str, tool_names: list[str]) -> None:
+    if tool_names and _is_weak_local_model(model_name):
+        click.echo(
+            f"Hint: '{model_name}' often fails tool calls. "
+            "Try a tool-capable free cloud model (friday cloud free-models --tools-only) "
+            "or direct commands like 'friday task add'.",
+            err=True,
+        )
+
+
 def _run_agent(
     agent_name: str,
     query_text: str,
@@ -446,6 +475,8 @@ def _run_agent(
 
     agent_cls = AgentRegistry.get(agent_name)
     accepts_tools = getattr(agent_cls, "accepts_tools", False)
+    if accepts_tools:
+        _maybe_warn_weak_tool_model(model_name, tool_names)
     confirm_callback = _make_confirm_callback(yes)
     desktop_approval_callback = _make_desktop_approval_callback(yes)
 
