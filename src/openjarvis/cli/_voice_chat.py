@@ -74,6 +74,8 @@ class VoiceSession:
         self._config = config
         self._stt_resolved = False
         self._stt_backend: Any = None
+        self._stt_notice: str = ""
+        self._stt_notice_printed = False
         self._tts_backend: Any = None
         self._tts_attempted: set[str] = set()
         self._voice_prefs: tuple[str, str, float] | None = None
@@ -137,12 +139,20 @@ class VoiceSession:
         with self._stt_lock:
             if not self._stt_resolved:
                 from openjarvis.core.config import load_config
-                from openjarvis.speech._discovery import get_speech_backend
+                from openjarvis.speech._discovery import resolve_speech_backend
 
                 config = self._config if self._config is not None else load_config()
-                self._stt_backend = get_speech_backend(config)
+                self._stt_backend, self._stt_notice = resolve_speech_backend(
+                    config, allow_fallback=True
+                )
                 self._stt_resolved = True
             return self._stt_backend
+
+    def print_stt_notice(self, console: Any) -> None:
+        """Print any STT fallback notice once per session."""
+        if self._stt_notice and not self._stt_notice_printed:
+            self._stt_notice_printed = True
+            console.print(f"[yellow]{_terminal_safe_text(self._stt_notice)}[/yellow]")
 
     def get_stt_language(self) -> Optional[str]:
         """Return the configured ``speech.language``, or None to auto-detect."""
@@ -232,6 +242,8 @@ def record_voice(
 
     active_session = session or VoiceSession()
     backend = active_session.get_stt_backend()
+    if hasattr(active_session, "print_stt_notice"):
+        active_session.print_stt_notice(console)
     if backend is None:
         console.print(
             "[red]No speech-to-text backend available. "

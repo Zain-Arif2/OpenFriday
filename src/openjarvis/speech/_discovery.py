@@ -58,11 +58,29 @@ def _create_backend(
         return None
 
 
-def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
-    """Resolve the speech backend from config.
+def _unavailable_reason(key: str) -> str:
+    """Return a short human-readable reason why a backend could not be used."""
+    env_keys = {
+        "openrouter": "OPENROUTER_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "deepgram": "DEEPGRAM_API_KEY",
+    }
+    env_var = env_keys.get(key)
+    if env_var and not os.environ.get(env_var, ""):
+        return f"{env_var} not set"
+    return "backend unavailable or unhealthy"
 
-    If ``config.speech.backend`` is ``"auto"``, tries backends in
-    priority order and returns the first healthy one.
+
+def resolve_speech_backend(
+    config: "JarvisConfig",
+    *,
+    allow_fallback: bool = True,
+) -> tuple[Optional["SpeechBackend"], str]:
+    """Resolve the STT backend and return ``(backend, fallback_notice)``.
+
+    When ``config.speech.backend`` is explicitly set to a backend that is
+    unavailable and ``allow_fallback`` is true, falls back through
+    ``DISCOVERY_ORDER`` and returns a one-line notice explaining what happened.
     """
     # Trigger registration of built-in backends
     import openjarvis.speech  # noqa: F401
@@ -71,12 +89,35 @@ def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
 
     if backend_key != "auto":
         backend = _create_backend(backend_key, config)
-        if backend is None:
-            return None
-        try:
-            return backend if backend.health() else None
-        except Exception:
-            return None
+        if backend is not None:
+            try:
+                if backend.health():
+                    return backend, ""
+            except Exception:
+                pass
+        if not allow_fallback:
+            return None, ""
+        reason = _unavailable_reason(backend_key)
+        for fallback_key in DISCOVERY_ORDER:
+            if fallback_key == backend_key:
+                continue
+            fallback = _create_backend(fallback_key, config)
+            if fallback is None:
+                continue
+            try:
+                if fallback.health():
+                    notice = (
+                        f"STT backend '{backend_key}' unavailable ({reason}); "
+                        f"using '{fallback_key}' instead."
+                    )
+                    return fallback, notice
+            except Exception:
+                continue
+        return (
+            None,
+            f"STT backend '{backend_key}' unavailable ({reason}); "
+            "no fallback backend is available.",
+        )
 
     # Auto-discovery: try each in priority order
     for key in DISCOVERY_ORDER:
@@ -85,8 +126,22 @@ def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
             continue
         try:
             if backend.health():
-                return backend
+                return backend, ""
         except Exception:
             continue
 
-    return None
+    return None, ""
+
+
+def get_speech_backend(
+    config: "JarvisConfig",
+    *,
+    allow_fallback: bool = False,
+) -> Optional["SpeechBackend"]:
+    """Resolve the speech backend from config.
+
+    If ``config.speech.backend`` is ``"auto"``, tries backends in
+    priority order and returns the first healthy one.
+    """
+    backend, _notice = resolve_speech_backend(config, allow_fallback=allow_fallback)
+    return backend

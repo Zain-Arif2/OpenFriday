@@ -17,10 +17,12 @@ for _mod in ("faster_whisper", "openai_whisper", "deepgram", "openrouter_stt"):
 # Optional TTS backends — each registers itself via @TTSRegistry.register()
 for _mod in (
     "cartesia_tts",
+    "edge_tts_backend",
     "elevenlabs_tts",
     "kokoro_tts",
     "openai_tts",
     "openrouter_tts",
+    "sapi_tts",
 ):
     try:
         importlib.import_module(f".{_mod}", __name__)

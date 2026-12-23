@@ -57,6 +57,13 @@ export function shouldAutoplayFinishedReply(
 }
 
 function teardown(): void {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore browser speech synthesis cancellation errors.
+    }
+  }
   if (levelFrame !== null) window.cancelAnimationFrame(levelFrame);
   levelFrame = null;
   if (playbackContext) {
@@ -173,6 +180,26 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     } catch (err) {
       if (mine !== token) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      // Free browser fallback when no server/cloud TTS backend is available.
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+        try {
+          const utterance = new SpeechSynthesisUtterance(trimmed);
+          utterance.onend = () => {
+            if (mine !== token) return;
+            set({ state: 'idle', speakingId: null, audioLevel: 0 });
+          };
+          utterance.onerror = () => {
+            if (mine !== token) return;
+            set({ state: 'idle', speakingId: null, audioLevel: 0, error: 'Browser speech synthesis failed', errorId: id });
+          };
+          set({ state: 'speaking', speakingId: id, error: null, errorId: null });
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(utterance);
+          return;
+        } catch {
+          // Fall through to reporting the original error.
+        }
+      }
       teardown();
       set({
         state: 'idle',

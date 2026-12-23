@@ -26,17 +26,28 @@ def test_voice(mic: bool, debug: bool) -> None:
     print_cli_banner()
     console = Console()
     from openjarvis.core.config import load_config
-    from openjarvis.speech._discovery import get_speech_backend
+    from openjarvis.speech._discovery import get_speech_backend, resolve_speech_backend
     from openjarvis.speech._tts_discovery import get_tts_backend, voice_preferences
 
     try:
         config = load_config()
-        stt = get_speech_backend(config)
+        speech_cfg = getattr(config, "speech", None)
+        configured_stt = getattr(speech_cfg, "backend", "auto") or "auto"
+        stt_notice = ""
+        if configured_stt != "auto":
+            stt, stt_notice = resolve_speech_backend(config, allow_fallback=True)
+        else:
+            stt = get_speech_backend(config)
         preferred, voice_id, speed = voice_preferences(config)
         tts = get_tts_backend(preferred)
+        if stt_notice:
+            console.print(f"[yellow]{stt_notice}[/yellow]")
         console.print(f"STT backend: {getattr(stt, 'backend_id', 'unavailable')}")
-        if getattr(stt, "backend_id", "") != "openrouter":
-            console.print("Set it with: friday config set speech.backend openrouter")
+        if tts is not None and preferred and tts.backend_id != preferred:
+            console.print(
+                f"[yellow]TTS backend '{preferred}' unavailable; "
+                f"using '{tts.backend_id}' instead.[/yellow]"
+            )
         console.print(f"TTS backend: {getattr(tts, 'backend_id', 'unavailable')}")
         if (stt is not None and getattr(stt, "backend_id", "") == "openrouter") or (
             tts is not None and getattr(tts, "backend_id", "") == "openrouter_tts"
@@ -87,6 +98,8 @@ def test_voice(mic: bool, debug: bool) -> None:
             f"seconds={elapsed:.2f}"
         )
         console.print(f"TTS voice: {result.voice_id or 'model default'}")
+        if result.metadata.get("engine"):
+            console.print(f"TTS engine: {result.metadata['engine']}")
         if result.metadata.get("voice_note"):
             console.print(result.metadata["voice_note"])
         if result.metadata.get("format_note"):
