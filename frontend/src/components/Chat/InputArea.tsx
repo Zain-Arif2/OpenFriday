@@ -120,7 +120,7 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
     audioLevel: speechAudioLevel,
     startRecording,
     stopRecording,
-  } = useSpeech();
+  } = useSpeech(!fridayMode);
 
   useEffect(() => {
     setOrbSignals({ orbListening: speechState === 'recording', orbLevel: speechAudioLevel });
@@ -157,8 +157,11 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
 
   useEffect(() => {
     if (speechError) {
-      toast.error(speechError, { duration: 8000 });
-      onSpeechError?.(speechError);
+      if (onSpeechError) {
+        onSpeechError(speechError);
+      } else {
+        toast.error(speechError, { duration: 8000 });
+      }
     }
   }, [speechError, onSpeechError]);
 

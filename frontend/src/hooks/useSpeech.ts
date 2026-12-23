@@ -3,7 +3,7 @@ import { transcribeAudio, fetchSpeechHealth } from '../lib/api';
 
 export type SpeechState = 'idle' | 'recording' | 'transcribing';
 
-export function useSpeech() {
+export function useSpeech(enabled = true) {
   const [state, setState] = useState<SpeechState>('idle');
   const [error, setError] = useState<string | null>(null);
   const [available, setAvailable] = useState(false);
@@ -14,15 +14,20 @@ export function useSpeech() {
   const backendRef = useRef<string | undefined>(undefined);
   const noticeShownRef = useRef(false);
 
-  // Check if speech backend is available on mount
+  // Check if speech backend is available on mount (skipped when disabled,
+  // e.g. in /friday mode which defaults to browser-native Web Speech API).
   useEffect(() => {
+    if (!enabled) {
+      setAvailable(false);
+      return;
+    }
     fetchSpeechHealth()
       .then((health) => {
         backendRef.current = health.backend;
         setAvailable(health.available);
       })
       .catch(() => setAvailable(false));
-  }, []);
+  }, [enabled]);
 
   const startRecording = useCallback(async (): Promise<void> => {
     setError(null);

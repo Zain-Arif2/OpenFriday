@@ -97,3 +97,152 @@
   .friday-mode *, .friday-mode *::before, .friday-mode *::after { animation: none !important; transition: none !important; }
   .friday-mode-waveform span { opacity: .8; }
 }
+
+.friday-mode-wake-pill {
+  margin: 0;
+  padding: 0.35rem 0.85rem;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
+  font-size: 0.78rem;
+}
+
+.friday-voice-popover {
+  position: fixed;
+  top: 4.5rem;
+  right: clamp(1rem, 4vw, 3rem);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: min(20rem, calc(100vw - 2rem));
+  padding: 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0.85rem;
+  background: #141417;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  font-size: 0.78rem;
+  color: #e4e4e7;
+}
+.friday-voice-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.friday-voice-popover-header button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  color: #a1a1aa;
+  background: transparent;
+  cursor: pointer;
+}
+.friday-voice-popover label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: #b4b4bc;
+}
+.friday-voice-popover select {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0.5rem;
+  background: #09090b;
+  color: #f4f4f5;
+}
+.friday-voice-checkbox {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 0.5rem !important;
+  font-size: 0.72rem;
+}
+
+.friday-error-toast {
+  position: fixed;
+  bottom: 3.4rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  width: min(32rem, calc(100vw - 2rem));
+  padding: 0.65rem 0.85rem;
+  border: 1px solid rgba(248, 113, 113, 0.38);
+  border-radius: 0.75rem;
+  background: #1b1113;
+  color: #fecaca;
+  font-size: 0.8rem;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+.friday-error-toast-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.friday-error-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+.friday-error-toast-actions button {
+  border: 0;
+  background: transparent;
+  color: #fca5a5;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+.friday-error-toast-details {
+  margin: 0.45rem 0 0;
+  padding-top: 0.45rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e4e4e7;
+  font-size: 0.73rem;
+  word-break: break-word;
+}
+
+.friday-action-log {
+  margin: 0.35rem 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  color: #a1a1aa;
+}
+
+.friday-approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 0.8rem;
+  background: #18140d;
+  color: #fef3c7;
+  font-size: 0.84rem;
+}
+.friday-approval-card p {
+  margin: 0;
+}
+.friday-approval-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+}
+.friday-btn-allow,
+.friday-btn-deny {
+  padding: 0.35rem 0.9rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.friday-btn-allow {
+  background: #f59e0b;
+  color: #111;
+  font-weight: 600;
+}
+.friday-btn-deny {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #e4e4e7;
+}

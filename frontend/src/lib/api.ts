@@ -48,6 +48,33 @@ async function readCloudKeyStatus(response: Response): Promise<CloudKeyStatus> {
   );
 }
 
+export interface FridayCommandResult {
+  matched: boolean;
+  needs_approval?: boolean;
+  approval_prompt?: string;
+  success?: boolean;
+  tool_name?: string;
+  reply?: string;
+  content?: string;
+  action_log?: string;
+}
+
+export async function runFridayCommand(
+  text: string,
+  options?: { approved?: boolean; signal?: AbortSignal },
+): Promise<FridayCommandResult> {
+  const response = await apiFetch('/v1/friday/command', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, approved: Boolean(options?.approved) }),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Command failed (${response.status})`);
+  }
+  return (await response.json()) as FridayCommandResult;
+}
+
 export interface OpenRouterFreeModel {
   id: string;
   context_length: number;
