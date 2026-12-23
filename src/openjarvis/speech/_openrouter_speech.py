@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import time
 from typing import Any
@@ -57,6 +58,25 @@ def safe_error(response: httpx.Response, api_key: str) -> str:
     return message or "Request failed"
 
 
+def _safe_response_headers(response: httpx.Response) -> dict[str, str]:
+    """Return a small allowlist of non-secret response headers for diagnostics."""
+    allowed = {
+        "content-type": 200,
+        "x-generation-id": 128,
+        "x-request-id": 128,
+        "retry-after": 32,
+    }
+    result: dict[str, str] = {}
+    for name, limit in allowed.items():
+        value = response.headers.get(name, "").strip()
+        if not value:
+            continue
+        value = re.sub(r"[^a-zA-Z0-9._:/+ -]", "", value)[:limit]
+        if value:
+            result[name] = value
+    return result
+
+
 def post_with_retry(url: str, api_key: str, *, json: dict[str, Any]) -> httpx.Response:
     """Post once, retrying a single rate-limit or provider-server failure."""
     for attempt in range(2):
@@ -96,8 +116,8 @@ def raise_for_openrouter(
         return
     status = response.status_code
     reason = safe_error(response, api_key)
-    generation_id = response.headers.get("X-Generation-Id", "")
-    generation_id = re.sub(r"[^a-zA-Z0-9._:-]", "", generation_id)[:128]
+    headers = _safe_response_headers(response)
+    generation_id = headers.get("x-generation-id", "")
     if reason == "Request failed":
         context = "; ".join(
             item
@@ -111,14 +131,30 @@ def raise_for_openrouter(
             reason = f"Request failed for {context}"
     _LOG.warning(
         "OpenRouter speech request failed status=%s model=%s format=%s "
-        "generation_id=%s reason=%s",
+        "generation_id=%s",
         status,
         model or "unknown",
         output_format or "unknown",
         generation_id or "unavailable",
-        reason,
     )
-    detail = f"{reason}; generation id {generation_id}" if generation_id else reason
+    if os.environ.get("FRIDAY_OPENROUTER_TTS_DEBUG", "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }:
+        _LOG.debug(
+            "OpenRouter speech safe error diagnostics status=%s body_error=%s "
+            "response_headers=%s",
+            status,
+            reason,
+            headers,
+        )
+    header_text = ", ".join(f"{name}={value}" for name, value in headers.items())
+    if not generation_id:
+        header_text = ", ".join(
+            filter(None, (header_text, "x-generation-id=unavailable"))
+        )
+    detail = f"{reason}; response headers: {header_text}" if header_text else reason
     if status == 401:
         raise RuntimeError(f"OpenRouter rejected the key (401): {detail}")
     if status == 402:

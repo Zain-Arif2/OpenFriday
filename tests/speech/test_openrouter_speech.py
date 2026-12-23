@@ -93,6 +93,7 @@ def test_qwen_next_direct_http_request_omits_rejected_fields_and_redacts_log(cap
         "model": "qwen/qwen-audio-3.1-tts-next",
         "input": f"Speak in a warm, clear, natural assistant voice. {spoken_text}",
         "response_format": "mp3",
+        "provider": {"only": ["alibaba"]},
     }
     assert "voice" not in sent
     assert "speed" not in sent
@@ -147,8 +148,35 @@ def test_provider_error_includes_status_reason_and_generation_id_safely():
             backend.synthesize("hello", output_format="mp3")
     assert "(400)" in str(error.value)
     assert "voice parameter is unsupported" in str(error.value)
-    assert "generation id gen-test_123" in str(error.value)
+    assert "x-generation-id=gen-test_123" in str(error.value)
     assert "mock-secret" not in str(error.value)
+
+
+def test_safe_debug_mode_logs_provider_reason_and_allowlisted_headers(caplog):
+    backend = OpenRouterTTSBackend(api_key="mock-secret")
+    response = httpx.Response(
+        400,
+        json={"error": {"message": "provider rejected this request"}},
+        headers={
+            "X-Generation-Id": "gen-debug-1",
+            "Content-Type": "application/json",
+            "Authorization": "Bearer should-not-be-logged",
+        },
+    )
+    with (
+        patch(
+            "openjarvis.speech.openrouter_tts.post_with_retry", return_value=response
+        ),
+        patch.dict("os.environ", {"FRIDAY_OPENROUTER_TTS_DEBUG": "1"}),
+        caplog.at_level("DEBUG", logger="openjarvis.speech._openrouter_speech"),
+    ):
+        with pytest.raises(RuntimeError):
+            backend.synthesize("private prompt", output_format="mp3")
+    assert "provider rejected this request" in caplog.text
+    assert "gen-debug-1" in caplog.text
+    assert "application/json" in caplog.text
+    assert "should-not-be-logged" not in caplog.text
+    assert "private prompt" not in caplog.text
 
 
 @pytest.mark.parametrize(

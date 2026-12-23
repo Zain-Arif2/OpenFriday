@@ -194,6 +194,8 @@ class OpenRouterTTSBackend(TTSBackend):
             "response_format": fmt,
         }
         is_prompt_driven_qwen = self._model == _QWEN_PROMPT_DRIVEN_MODEL
+        if is_prompt_driven_qwen:
+            payload["provider"] = {"only": ["alibaba"]}
         if voice and not is_prompt_driven_qwen:
             payload["voice"] = voice
         if speed != 1.0 and not is_prompt_driven_qwen:
