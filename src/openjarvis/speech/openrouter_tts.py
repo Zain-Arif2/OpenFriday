@@ -20,12 +20,13 @@ from openjarvis.speech._openrouter_speech import (
 )
 from openjarvis.speech.tts import TTSBackend, TTSResult
 
-_DEFAULT_MODEL = "qwen/qwen-audio-3.1-tts-next"
+_DEFAULT_MODEL = "google/gemini-3.8-flash-lite-tts"
 _KOKORO_VOICE_RE = re.compile(r"^[a-z][fm]_[a-z]+$")
 _MODEL_CACHE: tuple[float, dict[str, dict[str, object]]] | None = None
 _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE_TTL = 300.0
-_QWEN_PROMPT_DRIVEN_MODEL = "qwen/qwen-audio-3.1-tts-next"
+_GEMINI_TTS_MODEL = "google/gemini-3.8-flash-lite-tts"
+_GEMINI_DEFAULT_VOICE = "Kore"
 _LOG = logging.getLogger(__name__)
 
 
@@ -170,7 +171,10 @@ class OpenRouterTTSBackend(TTSBackend):
         capabilities = catalog.get(self._model, {})
         formats = capabilities.get("formats", [])
         fmt = requested_format
-        if formats and fmt not in formats:
+        is_gemini_tts = self._model == _GEMINI_TTS_MODEL
+        if is_gemini_tts:
+            fmt = "pcm"
+        elif formats and fmt not in formats:
             fmt = next(
                 (candidate for candidate in ("mp3", "pcm") if candidate in formats),
                 formats[0],
@@ -178,7 +182,18 @@ class OpenRouterTTSBackend(TTSBackend):
         voice = "" if _KOKORO_VOICE_RE.match(voice_id or "") else (voice_id or "")
         voices = capabilities.get("voices", [])
         voice_note = ""
-        if voice and (not voices or voice not in voices):
+        if is_gemini_tts:
+            if voice and voice != _GEMINI_DEFAULT_VOICE and voice not in voices:
+                voice_note = (
+                    f"Voice '{voice}' is not offered by this model; "
+                    f"used {_GEMINI_DEFAULT_VOICE} instead."
+                )
+            voice = (
+                voice
+                if voice == _GEMINI_DEFAULT_VOICE or voice in voices
+                else _GEMINI_DEFAULT_VOICE
+            )
+        elif voice and (not voices or voice not in voices):
             voice_note = (
                 f"Voice '{voice}' is not offered by this model; "
                 "used model default voice."
@@ -186,19 +201,14 @@ class OpenRouterTTSBackend(TTSBackend):
             voice = ""
         payload: dict[str, object] = {
             "model": self._model,
-            "input": (
-                f"Speak in a warm, clear, natural assistant voice. {text}"
-                if self._model == _QWEN_PROMPT_DRIVEN_MODEL
-                else text
-            ),
+            "input": text,
             "response_format": fmt,
         }
-        is_prompt_driven_qwen = self._model == _QWEN_PROMPT_DRIVEN_MODEL
-        if is_prompt_driven_qwen:
-            payload["provider"] = {"only": ["alibaba"]}
-        if voice and not is_prompt_driven_qwen:
+        if voice:
             payload["voice"] = voice
-        if speed != 1.0 and not is_prompt_driven_qwen:
+        if is_gemini_tts:
+            payload["instructions"] = "warm and friendly"
+        elif speed != 1.0:
             payload["speed"] = speed
         endpoint = f"{BASE_URL}/audio/speech"
         _LOG.debug(
@@ -237,6 +247,7 @@ class OpenRouterTTSBackend(TTSBackend):
             audio=response.content,
             format=fmt,
             voice_id=voice,
+            sample_rate=24000,
             metadata={
                 "backend": self.backend_id,
                 "model": self._model,

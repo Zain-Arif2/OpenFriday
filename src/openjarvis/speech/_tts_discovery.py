@@ -25,7 +25,7 @@ TTS_BACKEND_ORDER = ("kokoro", "openrouter_tts", "openai_tts", "cartesia", "elev
 # use that backend's own default rather than passing an unrecognized ID through.
 BACKEND_DEFAULT_VOICE = {
     "kokoro": "bm_george",  # British male
-    "openrouter_tts": "",  # Use the selected model's default voice
+    "openrouter_tts": "Kore",  # Google Gemini 3.8 Flash-Lite TTS voice
     "openai_tts": "onyx",  # deepest OpenAI preset
     "cartesia": "",  # no safe static default; let Cartesia choose
     "elevenlabs": _ELEVENLABS_VOICE_ID,

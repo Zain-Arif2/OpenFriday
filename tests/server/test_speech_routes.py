@@ -337,6 +337,25 @@ def test_synthesize_uses_actual_backend_audio_format(mock_tts_backend):
     assert response.headers["x-audio-format"] == "mp3"
 
 
+def test_openrouter_pcm_is_wrapped_as_wav_for_browser_playback(mock_tts_backend):
+    from openjarvis.speech.tts import TTSResult
+
+    mock_tts_backend.backend_id = "openrouter_tts"
+    mock_tts_backend.synthesize.return_value = TTSResult(
+        audio=b"\x00\x00\x01\x00", format="pcm", sample_rate=24000
+    )
+    response = _tts_app(mock_tts_backend).post(
+        "/v1/speech/synthesize", json={"text": "Hello"}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.headers["x-audio-format"] == "wav"
+    assert response.headers["x-sample-rate"] == "24000"
+    assert response.content.startswith(b"RIFF")
+    assert mock_tts_backend.synthesize.call_args.kwargs["output_format"] == "pcm"
+
+
 def test_tts_health_reports_backend(mock_tts_backend):
     client = _tts_app(mock_tts_backend)
 

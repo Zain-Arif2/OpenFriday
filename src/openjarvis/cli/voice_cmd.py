@@ -70,7 +70,7 @@ def test_voice(mic: bool, debug: bool) -> None:
                     tts = type(tts)(model=selected)
                     voice_id = ""
             console.print(f"TTS model: {tts.model}")
-        requested_format = "mp3" if tts.backend_id == "openrouter_tts" else "wav"
+        requested_format = "pcm" if tts.backend_id == "openrouter_tts" else "wav"
         console.print(f"TTS requested format: {requested_format}")
         start = time.perf_counter()
         result = tts.synthesize(
@@ -138,6 +138,10 @@ def _playable_wav(
     """Return WAV bytes for playback, decoding supported formats in memory."""
     if audio_format == "wav":
         return audio, sample_rate
+    if audio_format == "pcm":
+        from openjarvis.speech.tts import pcm16_mono_to_wav
+
+        return pcm16_mono_to_wav(audio, sample_rate), sample_rate
     try:
         import av
     except ImportError:

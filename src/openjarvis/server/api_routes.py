@@ -1166,6 +1166,8 @@ def _tts_voice_and_speed(request: Request, backend) -> tuple[str, float]:
     active = getattr(backend, "backend_id", "")
     if active and active != preferred:
         voice_id = default_voice_for(active)
+    if active == "openrouter_tts" and not voice_id:
+        voice_id = default_voice_for(active)
     return voice_id, speed
 
 
@@ -1194,12 +1196,15 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
         speed = body.speed
 
     try:
+        output_format = (
+            "pcm" if getattr(backend, "backend_id", "") == "openrouter_tts" else "wav"
+        )
         result = await asyncio.to_thread(
             backend.synthesize,
             text,
             voice_id=voice_id,
             speed=speed,
-            output_format="wav",
+            output_format=output_format,
         )
     except Exception as exc:
         logger.exception("Speech synthesis failed")
@@ -1212,8 +1217,14 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
 
     media_types = {"wav": "audio/wav", "mp3": "audio/mpeg", "pcm": "audio/pcm"}
     audio_format = (result.format or "wav").lower()
+    audio = result.audio
+    if audio_format == "pcm":
+        from openjarvis.speech.tts import pcm16_mono_to_wav
+
+        audio = pcm16_mono_to_wav(audio, result.sample_rate)
+        audio_format = "wav"
     return Response(
-        content=result.audio,
+        content=audio,
         media_type=media_types.get(audio_format, "application/octet-stream"),
         headers={
             "X-Voice-Id": result.voice_id or voice_id,
@@ -1243,13 +1254,11 @@ async def tts_health(request: Request):
             "available": False,
             "backend": preferred or None,
             "model": os.environ.get(
-                "OPENROUTER_TTS_MODEL", "qwen/qwen-audio-3.1-tts-next"
+                "OPENROUTER_TTS_MODEL", "google/gemini-3.8-flash-lite-tts"
             )
             if preferred in {"openrouter_tts", "kokoro", "auto", ""}
             else None,
-            "voice_id": ""
-            if preferred in {"openrouter_tts", "kokoro", "auto", ""}
-            else None,
+            "voice_id": "Kore" if preferred == "openrouter_tts" else "",
             "reason": reason,
         }
 

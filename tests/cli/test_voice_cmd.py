@@ -1,5 +1,7 @@
 """Tests for the voice diagnostic command."""
 
+import io
+import wave
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -10,10 +12,25 @@ from openjarvis.cli.serve import _port_conflict_message, _port_is_in_use
 from openjarvis.speech.tts import TTSResult
 
 
+def test_playable_wav_wraps_gemini_pcm_for_playback():
+    from openjarvis.cli.voice_cmd import _playable_wav
+
+    audio, sample_rate = _playable_wav(b"\x00\x00\x01\x00", "pcm", 24000)
+
+    assert sample_rate == 24000
+    assert audio is not None and audio.startswith(b"RIFF")
+    with wave.open(io.BytesIO(audio), "rb") as wav:
+        assert wav.getnchannels() == 1
+        assert wav.getsampwidth() == 2
+        assert wav.getframerate() == 24000
+
+
 def test_voice_test_failure_is_one_line_without_debug_traceback():
     config = SimpleNamespace(speech=SimpleNamespace(language=""))
-    tts = Mock(backend_id="openrouter_tts", model="qwen/test")
-    tts.model_catalog.return_value = {"qwen/test": {"formats": ["wav"]}}
+    tts = Mock(backend_id="openrouter_tts", model="google/gemini-3.8-flash-lite-tts")
+    tts.model_catalog.return_value = {
+        "google/gemini-3.8-flash-lite-tts": {"formats": ["pcm", "wav"]}
+    }
     tts.synthesize.side_effect = RuntimeError("provider says no")
     with (
         patch("openjarvis.cli.voice_cmd.print_cli_banner"),
@@ -33,8 +50,10 @@ def test_voice_test_failure_is_one_line_without_debug_traceback():
 
 def test_voice_test_debug_includes_traceback():
     config = SimpleNamespace(speech=SimpleNamespace(language=""))
-    tts = Mock(backend_id="openrouter_tts", model="qwen/test")
-    tts.model_catalog.return_value = {"qwen/test": {"formats": ["wav"]}}
+    tts = Mock(backend_id="openrouter_tts", model="google/gemini-3.8-flash-lite-tts")
+    tts.model_catalog.return_value = {
+        "google/gemini-3.8-flash-lite-tts": {"formats": ["pcm", "wav"]}
+    }
     tts.synthesize.side_effect = RuntimeError("provider says no")
     with (
         patch("openjarvis.cli.voice_cmd.print_cli_banner"),
@@ -51,12 +70,14 @@ def test_voice_test_debug_includes_traceback():
     assert "Traceback" in result.output
 
 
-def test_voice_test_requests_mp3_for_openrouter_and_requires_audio():
+def test_voice_test_requests_pcm_for_openrouter_and_requires_audio():
     config = SimpleNamespace(speech=SimpleNamespace(language=""))
-    tts = Mock(backend_id="openrouter_tts", model="qwen/test")
-    tts.model_catalog.return_value = {"qwen/test": {"formats": ["mp3", "wav"]}}
+    tts = Mock(backend_id="openrouter_tts", model="google/gemini-3.8-flash-lite-tts")
+    tts.model_catalog.return_value = {
+        "google/gemini-3.8-flash-lite-tts": {"formats": ["pcm", "wav"]}
+    }
     tts.synthesize.return_value = TTSResult(
-        audio=b"ID3\x04\x00\x00", format="mp3", metadata={"model": "qwen/test"}
+        audio=b"\x00\x00\x01\x00", format="pcm", metadata={"model": tts.model}
     )
     with (
         patch("openjarvis.cli.voice_cmd.print_cli_banner"),
@@ -72,16 +93,18 @@ def test_voice_test_requests_mp3_for_openrouter_and_requires_audio():
     ):
         result = CliRunner().invoke(cli, ["--quiet", "voice", "test"])
     assert result.exit_code == 0
-    assert "TTS requested format: mp3" in result.output
-    assert "format=mp3" in result.output
-    assert tts.synthesize.call_args.kwargs["output_format"] == "mp3"
+    assert "TTS requested format: pcm" in result.output
+    assert "format=pcm" in result.output
+    assert tts.synthesize.call_args.kwargs["output_format"] == "pcm"
 
 
 def test_voice_test_rejects_empty_audio_result():
     config = SimpleNamespace(speech=SimpleNamespace(language=""))
-    tts = Mock(backend_id="openrouter_tts", model="qwen/test")
-    tts.model_catalog.return_value = {"qwen/test": {"formats": ["mp3"]}}
-    tts.synthesize.return_value = TTSResult(audio=b"", format="mp3")
+    tts = Mock(backend_id="openrouter_tts", model="google/gemini-3.8-flash-lite-tts")
+    tts.model_catalog.return_value = {
+        "google/gemini-3.8-flash-lite-tts": {"formats": ["pcm"]}
+    }
+    tts.synthesize.return_value = TTSResult(audio=b"", format="pcm")
     with (
         patch("openjarvis.cli.voice_cmd.print_cli_banner"),
         patch("openjarvis.core.config.load_config", return_value=config),

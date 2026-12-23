@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import wave
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,4 +52,19 @@ class TTSBackend(ABC):
         """Check if the backend is ready."""
 
 
-__all__ = ["TTSBackend", "TTSResult"]
+def pcm16_mono_to_wav(audio: bytes, sample_rate: int = 24000) -> bytes:
+    """Wrap signed 16-bit little-endian mono PCM in a WAV container."""
+    if not audio or len(audio) % 2:
+        raise ValueError("PCM audio must contain a non-empty even number of bytes")
+    if sample_rate <= 0:
+        raise ValueError("PCM sample rate must be positive")
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(audio)
+    return output.getvalue()
+
+
+__all__ = ["TTSBackend", "TTSResult", "pcm16_mono_to_wav"]
