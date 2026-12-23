@@ -137,6 +137,7 @@ def _build_serve_tools(
                         desktop_level=desktop.level,
                         allow_actions=desktop.allow_actions,
                         recent_items=desktop.recent_items,
+                        folder_aliases=getattr(desktop, "folder_aliases", None),
                     )
                 )
             else:

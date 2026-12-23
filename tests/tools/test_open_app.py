@@ -455,3 +455,59 @@ def test_new_folder_shortcuts(phrase, expected) -> None:
     from openjarvis.tools.open_app import parse_new_folder_shortcut
 
     assert parse_new_folder_shortcut(phrase) == expected
+
+
+def test_folder_aliases_resolve_from_config(tmp_path, monkeypatch, windows) -> None:
+    working = tmp_path / "working"
+    working.mkdir()
+    opened = []
+    monkeypatch.setattr(
+        os, "startfile", lambda path: opened.append(path), raising=False
+    )
+    tool = OpenAppTool(
+        allowed_dirs=[working],
+        folder_aliases={
+            "working folder": str(working),
+            "my projects folder": str(working),
+        },
+    )
+    assert tool.execute(kind="folder", target="the working folder").success
+    assert tool.execute(kind="folder", target="my projects folder").success
+    assert opened == [str(working.resolve()), str(working.resolve())]
+
+
+def test_parse_open_shortcut_handles_aliases_and_blocked_paths() -> None:
+    aliases = {"working folder": "C:\\Users\\pc\\working"}
+    assert parse_open_shortcut("open the working folder", folder_aliases=aliases) == {
+        "kind": "folder",
+        "target": "the working folder",
+    }
+    assert parse_open_shortcut("open C:\\Windows\\System32\\cmd.exe") == {
+        "kind": "file",
+        "target": "C:\\Windows\\System32\\cmd.exe",
+    }
+    assert parse_open_shortcut("open script.bat") == {
+        "kind": "file",
+        "target": "script.bat",
+    }
+
+
+def test_open_app_refuses_delete_action(windows) -> None:
+    result = OpenAppTool().execute(kind="delete", target="my-folder")
+    assert not result.success
+    assert "cannot delete" in result.content
+
+
+def test_open_app_suggests_close_folder_matches(tmp_path, monkeypatch, windows) -> None:
+    working = tmp_path / "working"
+    (working / "OpenFriday").mkdir(parents=True)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    tool = OpenAppTool(
+        allowed_dirs=[working],
+        folder_aliases={"working folder": str(working)},
+    )
+    result = tool.execute(kind="folder", target="OpenFridy")
+    assert not result.success
+    assert "Close matches:" in result.content
+    assert "OpenFriday" in result.content
+

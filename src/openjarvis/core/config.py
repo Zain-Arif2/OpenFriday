@@ -1129,6 +1129,13 @@ class DesktopConfig:
         default_factory=lambda: [str(Path.home() / "working")]
     )
     recent_items: list[str] = field(default_factory=list)
+    folder_aliases: dict[str, str] = field(
+        default_factory=lambda: {
+            "working folder": str(Path.home() / "working"),
+            "my projects folder": str(Path.home() / "working"),
+            "projects folder": str(Path.home() / "working"),
+        }
+    )
 
 
 @dataclass(slots=True)

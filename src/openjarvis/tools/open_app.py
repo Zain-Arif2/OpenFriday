@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import shutil
@@ -133,7 +134,16 @@ def parse_new_folder_shortcut(text: str) -> dict[str, Any] | None:
     return {"kind": "new_folder", "target": match.group(1).strip(), "open_after": True}
 
 
-def parse_open_shortcut(text: str) -> dict[str, str] | None:
+def _normalize_alias_key(text: str) -> str:
+    """Normalize a folder alias phrase for case-insensitive matching."""
+    folded = re.sub(r"\s+", " ", text.strip().strip("\"'")).casefold()
+    return folded.removeprefix("the ").strip()
+
+
+def parse_open_shortcut(
+    text: str,
+    folder_aliases: dict[str, str] | None = None,
+) -> dict[str, str] | None:
     """Recognize a small, unambiguous set of direct open requests."""
     phrase = re.sub(r"[.!?,;:]+$", "", text.strip()).strip()
     match = _SIMPLE_OPEN.fullmatch(phrase) or _HINGLISH_OPEN.fullmatch(phrase)
@@ -143,10 +153,19 @@ def parse_open_shortcut(text: str) -> dict[str, str] | None:
     normalized = target.casefold()
     if not target:
         return None
-    if normalized == "gmail" or _DOMAIN.fullmatch(target):
-        return {"kind": "url", "target": target}
     if normalized in _APP_ALIASES or _is_blocked_app_name(normalized):
         return {"kind": "app", "target": target}
+    target_path = Path(target)
+    suffix = target_path.suffix.casefold()
+    has_path_sep = "/" in target or "\\" in target or ":\\" in target
+    if suffix in _BLOCKED_FILE_SUFFIXES and (has_path_sep or suffix != ".com"):
+        return {"kind": "file", "target": target}
+    if normalized == "gmail" or _DOMAIN.fullmatch(target):
+        return {"kind": "url", "target": target}
+    if folder_aliases:
+        alias_keys = {_normalize_alias_key(k) for k in folder_aliases}
+        if _normalize_alias_key(target) in alias_keys:
+            return {"kind": "folder", "target": target}
     if urlsplit(target).scheme:
         return {"kind": "url", "target": target}
     if not any(separator in target for separator in ("/", "\\")):
@@ -220,6 +239,7 @@ class OpenAppTool(BaseTool):
         app_index: Any = None,
         trusted_apps: Any = None,
         shortcut_inspector: Any = None,
+        folder_aliases: dict[str, str] | None = None,
     ) -> None:
         default = Path.home() / "working"
         roots = allowed_dirs if allowed_dirs is not None else [default]
@@ -231,6 +251,12 @@ class OpenAppTool(BaseTool):
         self._app_index = app_index
         self._trusted_apps = trusted_apps
         self._shortcut_inspector = shortcut_inspector
+        raw_aliases = folder_aliases if folder_aliases is not None else {}
+        self._folder_aliases = {
+            _normalize_alias_key(k): str(v)
+            for k, v in raw_aliases.items()
+            if k and v
+        }
 
     @property
     def spec(self) -> ToolSpec:
@@ -295,6 +321,11 @@ class OpenAppTool(BaseTool):
                 return self._open_folder_target(target)
             if kind == "file":
                 return self._open_file_target(target)
+            if kind in {"delete", "remove", "move", "rename", "overwrite"}:
+                return self._result(
+                    "Not allowed: open_app cannot delete, move, rename, or "
+                    "overwrite files or folders."
+                )
             return self._result(
                 f"The {kind or 'requested'} action is not available in this phase."
             )
@@ -372,6 +403,11 @@ class OpenAppTool(BaseTool):
         index = self._app_index or StartMenuIndex()
         matches = index.match(target)
         if not matches:
+            suggestions = self._close_app_matches(target, index)
+            if suggestions:
+                return self._result(
+                    f"App not found: {target}. Close matches: {', '.join(suggestions)}."
+                )
             return self._result(f"App not found in the Start Menu index: {target}")
         if len(matches) > 1:
             options = ", ".join(
@@ -539,7 +575,48 @@ class OpenAppTool(BaseTool):
         startfile(str(path))
         return self._result(f"Opened {path}.", True)
 
+    def _close_app_matches(self, target: str, index: Any) -> list[str]:
+        candidates = list(_APP_ALIASES.keys())
+        try:
+            apps = getattr(index, "apps", None) or getattr(index, "list_apps", lambda: [])()
+            candidates.extend(
+                str(getattr(item, "name", item)) for item in apps if item
+            )
+        except Exception:
+            pass
+        seen: dict[str, str] = {}
+        for name in candidates:
+            seen.setdefault(name.casefold(), name)
+        matched = difflib.get_close_matches(
+            target.strip().casefold(), list(seen.keys()), n=3, cutoff=0.45
+        )
+        return [seen[key] for key in matched]
+
+    def _close_item_matches(self, target: str, *, want_directory: bool) -> list[str]:
+        candidates: list[str] = []
+        if want_directory:
+            candidates.extend(self._folder_aliases.keys())
+        for root in self._search_roots():
+            if not root.is_dir():
+                continue
+            try:
+                for entry in root.iterdir():
+                    if entry.is_dir() == want_directory:
+                        candidates.append(entry.name)
+            except OSError:
+                continue
+        seen: dict[str, str] = {}
+        for name in candidates:
+            seen.setdefault(name.casefold(), name)
+        matched = difflib.get_close_matches(
+            target.strip().casefold(), list(seen.keys()), n=3, cutoff=0.4
+        )
+        return [seen[key] for key in matched]
+
     def _open_folder_target(self, target: str) -> ToolResult:
+        alias_key = _normalize_alias_key(target)
+        if alias_key in self._folder_aliases:
+            return self._open_folder(self._folder_aliases[alias_key])
         if self._looks_like_path(target):
             return self._open_resolved_item(
                 Path(target).expanduser(), is_directory=True
@@ -610,9 +687,16 @@ class OpenAppTool(BaseTool):
             )
         matches = self._search_items(target, want_directory=want_directory)
         if not matches:
-            return self._result(
-                f"No matching {'folder' if want_directory else 'file'} found: {target}"
+            suggestions = self._close_item_matches(
+                target, want_directory=want_directory
             )
+            label = "folder" if want_directory else "file"
+            if suggestions:
+                return self._result(
+                    f"No matching {label} found: {target}. "
+                    f"Close matches: {', '.join(suggestions)}."
+                )
+            return self._result(f"No matching {label} found: {target}")
         if len(matches) > 1:
             names = ", ".join(str(path) for path in matches[:5])
             return self._result(

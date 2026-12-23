@@ -665,10 +665,17 @@ class OrchestratorAgent(ToolUsingAgent):
             parse_open_shortcut,
         )
 
-        shortcut = parse_new_folder_shortcut(input) or parse_open_shortcut(input)
-        if shortcut is None or not any(
-            tool.spec.name == "open_app" for tool in self._tools
-        ):
+        open_tool = next(
+            (tool for tool in self._tools if tool.spec.name == "open_app"),
+            None,
+        )
+        if open_tool is None:
+            return None
+        folder_aliases = getattr(open_tool, "_folder_aliases", None)
+        shortcut = parse_new_folder_shortcut(input) or parse_open_shortcut(
+            input, folder_aliases=folder_aliases
+        )
+        if shortcut is None:
             return None
         self._emit_turn_start(input)
         call = ToolCall(

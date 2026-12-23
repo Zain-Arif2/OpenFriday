@@ -264,6 +264,7 @@ def instantiate_registered_tool(
             desktop_level=desktop.level,
             allow_actions=desktop.allow_actions,
             recent_items=desktop.recent_items,
+            folder_aliases=getattr(desktop, "folder_aliases", None),
         )
     if name == "show_hint":
         desktop = getattr(app_config, "desktop", None)
