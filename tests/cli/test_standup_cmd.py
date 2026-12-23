@@ -92,3 +92,37 @@ def test_standup_help_shows_no_speak_flag() -> None:
     result = CliRunner().invoke(cli, ["standup", "--help"])
     assert result.exit_code == 0
     assert "--no-speak" in result.output
+
+
+def test_standup_schedule_is_idempotent_and_unschedule_cleans_up(tmp_path) -> None:
+    from openjarvis.scheduler.store import SchedulerStore
+
+    db_path = tmp_path / "scheduler.db"
+
+    def make_store() -> SchedulerStore:
+        return SchedulerStore(str(db_path))
+
+    with patch("openjarvis.cli.scheduler_cmd._get_store", side_effect=make_store):
+        first = CliRunner().invoke(cli, ["standup", "schedule"])
+        assert first.exit_code == 0, first.output
+        assert "Scheduled dev_standup task" in first.output
+        assert "0 9 * * 1-5" in first.output
+        assert "friday serve" in first.output
+
+        second = CliRunner().invoke(cli, ["standup", "schedule"])
+        assert second.exit_code == 0, second.output
+        assert "Replaced dev_standup task" in second.output
+
+        listed = CliRunner().invoke(cli, ["scheduler", "list", "--status", "active"])
+        assert listed.exit_code == 0, listed.output
+        assert "dev_standup" in listed.output
+        assert listed.output.count("dev_standup") == 1
+
+        unsched = CliRunner().invoke(cli, ["standup", "unschedule"])
+        assert unsched.exit_code == 0, unsched.output
+        assert "Cancelled dev_standup task" in unsched.output
+
+        again = CliRunner().invoke(cli, ["standup", "unschedule"])
+        assert again.exit_code == 0, again.output
+        assert "No active dev_standup schedule found." in again.output
+

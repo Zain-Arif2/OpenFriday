@@ -11,17 +11,30 @@ from rich.console import Console
 from openjarvis.cli._banner import print_cli_banner
 
 
-@click.command("standup")
+DEFAULT_STANDUP_CRON = "0 9 * * 1-5"
+DEFAULT_STANDUP_PROMPT = "standup"
+DEFAULT_STANDUP_AGENT = "dev_standup"
+DEFAULT_STANDUP_TOOLS = "task_tracker,github_repos"
+
+
+@click.group("standup", invoke_without_command=True)
 @click.option(
     "--no-speak", is_flag=True, help="Print the briefing without speech output."
 )
 @click.option("--engine", default=None, help="Inference engine backend to use.")
 @click.option("--model", default=None, help="Model to use for the briefing.")
 @click.option("--verbose", is_flag=True, help="Show engine, model, and elapsed time.")
+@click.pass_context
 def standup(
-    no_speak: bool, engine: str | None, model: str | None, verbose: bool
+    ctx: click.Context,
+    no_speak: bool,
+    engine: str | None,
+    model: str | None,
+    verbose: bool,
 ) -> None:
     """Run the dev_standup agent with task and GitHub tools."""
+    if ctx.invoked_subcommand is not None:
+        return
     print_cli_banner()
     console = Console()
     started = time.perf_counter()
@@ -80,3 +93,81 @@ def standup(
         from openjarvis.cli._voice_chat import VoiceSession, speak
 
         speak(briefing, console, VoiceSession())
+
+
+@standup.command("schedule")
+@click.option(
+    "--cron",
+    "cron_expr",
+    default=DEFAULT_STANDUP_CRON,
+    show_default=True,
+    help="Cron expression for the standup schedule.",
+)
+@click.option(
+    "--timezone",
+    default="",
+    help="Optional IANA timezone (e.g. Asia/Karachi).",
+)
+def standup_schedule(cron_expr: str, timezone: str) -> None:
+    """Create or replace the weekday 9:00 dev_standup schedule (idempotent)."""
+    from openjarvis.cli.scheduler_cmd import _get_scheduler, _get_store
+
+    console = Console()
+    store = _get_store()
+    try:
+        sched = _get_scheduler(store)
+        existing = [
+            t
+            for t in sched.list_tasks()
+            if t.agent == DEFAULT_STANDUP_AGENT
+            and t.status in {"active", "paused"}
+        ]
+        replaced = 0
+        for old in existing:
+            sched.cancel_task(old.id)
+            replaced += 1
+        task = sched.create_task(
+            prompt=DEFAULT_STANDUP_PROMPT,
+            schedule_type="cron",
+            schedule_value=cron_expr,
+            agent=DEFAULT_STANDUP_AGENT,
+            tools=DEFAULT_STANDUP_TOOLS,
+            **({"metadata": {"timezone": timezone}} if timezone else {}),
+        )
+        action = "Replaced" if replaced else "Scheduled"
+        console.print(f"[green]{action} dev_standup task {task.id}[/green]")
+        console.print(f"  Cron: {task.schedule_value}")
+        if timezone:
+            console.print(f"  Timezone: {timezone}")
+        console.print(f"  Next run: {task.next_run or 'N/A'}")
+        console.print(
+            "[dim]Note: scheduled tasks run only while 'friday serve' or "
+            "'friday scheduler start' is running.[/dim]"
+        )
+    finally:
+        store.close()
+
+
+@standup.command("unschedule")
+def standup_unschedule() -> None:
+    """Cancel any active or paused dev_standup scheduled tasks."""
+    from openjarvis.cli.scheduler_cmd import _get_scheduler, _get_store
+
+    console = Console()
+    store = _get_store()
+    try:
+        sched = _get_scheduler(store)
+        existing = [
+            t
+            for t in sched.list_tasks()
+            if t.agent == DEFAULT_STANDUP_AGENT
+            and t.status in {"active", "paused"}
+        ]
+        if not existing:
+            console.print("[dim]No active dev_standup schedule found.[/dim]")
+            return
+        for task in existing:
+            sched.cancel_task(task.id)
+            console.print(f"[yellow]Cancelled dev_standup task {task.id}[/yellow]")
+    finally:
+        store.close()

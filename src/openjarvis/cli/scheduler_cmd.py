@@ -133,6 +133,11 @@ def scheduler_list(status: Optional[str]) -> None:
                 t.agent,
             )
         console.print(table)
+        if any(t.status == "active" for t in tasks):
+            console.print(
+                "[dim]Note: scheduled tasks execute only while 'friday serve' or "
+                "'friday scheduler start' is running.[/dim]"
+            )
     finally:
         store.close()
 
