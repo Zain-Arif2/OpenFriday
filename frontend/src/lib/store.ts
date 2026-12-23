@@ -108,6 +108,11 @@ interface Settings {
   speechEnabled: boolean;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
+  greetingEnabled: boolean;
+  pushToTalkKey: 'Space' | 'Control+Alt';
+  desktopLevel: 0 | 1 | 2 | 3;
+  desktopAllowActions: boolean;
+  desktopAskBeforeRisky: true;
   // IANA time zone for dates in answers; '' = this device's zone.
   timeZone: string;
 }
@@ -125,12 +130,17 @@ function loadSettings(): Settings {
     speechEnabled: false,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
+    greetingEnabled: true,
+    pushToTalkKey: 'Space',
+    desktopLevel: 0,
+    desktopAllowActions: false,
+    desktopAskBeforeRisky: true,
     timeZone: '',
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
-    return { ...defaults, ...JSON.parse(raw) };
+    return { ...defaults, ...JSON.parse(raw), desktopAskBeforeRisky: true };
   } catch {
     return defaults;
   }
@@ -157,6 +167,10 @@ interface AppState {
   activeId: string | null;
   messages: ChatMessage[];
   streamState: StreamState;
+  orbListening: boolean;
+  orbLevel: number;
+  orbError: boolean;
+  setOrbSignals: (partial: Partial<Pick<AppState, 'orbListening' | 'orbLevel' | 'orbError'>>) => void;
 
   // Models & server
   models: ModelInfo[];
@@ -282,6 +296,10 @@ export const useAppStore = create<AppState>((set, get) => {
         ? initial.conversations[initial.activeId].messages
         : [],
     streamState: INITIAL_STREAM,
+    orbListening: false,
+    orbLevel: 0,
+    orbError: false,
+    setOrbSignals: (partial) => set(partial),
 
     models: [],
     modelsLoading: true,

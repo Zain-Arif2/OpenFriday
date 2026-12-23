@@ -7,6 +7,7 @@ export function useSpeech() {
   const [state, setState] = useState<SpeechState>('idle');
   const [error, setError] = useState<string | null>(null);
   const [available, setAvailable] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
@@ -30,6 +31,25 @@ export function useSpeech() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
 
+      let audioContext: AudioContext | null = null;
+      let levelTimer: number | null = null;
+      try {
+        audioContext = new AudioContext();
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = 256;
+        audioContext.createMediaStreamSource(stream).connect(analyser);
+        const samples = new Uint8Array(analyser.fftSize);
+        const sampleLevel = () => {
+          analyser.getByteTimeDomainData(samples);
+          let energy = 0;
+          for (const sample of samples) energy += (sample - 128) ** 2;
+          setAudioLevel(Math.min(1, Math.sqrt(energy / samples.length) / 48));
+        };
+        levelTimer = window.setInterval(sampleLevel, 90);
+      } catch {
+        // Voice capture remains usable when Web Audio analysis is unavailable.
+      }
+
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
 
@@ -39,6 +59,11 @@ export function useSpeech() {
 
       recorder.start();
       mediaRecorderRef.current = recorder;
+      recorder.addEventListener('stop', () => {
+        if (levelTimer !== null) window.clearInterval(levelTimer);
+        void audioContext?.close().catch(() => {});
+        setAudioLevel(0);
+      }, { once: true });
       setState('recording');
     } catch (err) {
       setError('Microphone access denied');
@@ -88,5 +113,6 @@ export function useSpeech() {
     stopRecording,
     isRecording: state === 'recording',
     isTranscribing: state === 'transcribing',
+    audioLevel,
   };
 }

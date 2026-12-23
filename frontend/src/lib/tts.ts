@@ -20,6 +20,7 @@ interface TtsStore {
   errorId: string | null;
   /** null until the health probe has answered. */
   available: boolean | null;
+  audioLevel: number;
   /** Last message spoken by autoplay, so a re-render never repeats it. */
   autoSpokenId: string | null;
   speak: (id: string, text: string) => Promise<void>;
@@ -35,6 +36,8 @@ let objectUrl: string | null = null;
 let controller: AbortController | null = null;
 let token = 0;
 let healthProbe: Promise<void> | null = null;
+let playbackContext: AudioContext | null = null;
+let levelFrame: number | null = null;
 
 /** Only a stream ending in the active conversation may trigger autoplay. */
 export function shouldAutoplayFinishedReply(
@@ -53,6 +56,12 @@ export function shouldAutoplayFinishedReply(
 }
 
 function teardown(): void {
+  if (levelFrame !== null) window.cancelAnimationFrame(levelFrame);
+  levelFrame = null;
+  if (playbackContext) {
+    void playbackContext.close().catch(() => {});
+    playbackContext = null;
+  }
   if (audio) {
     // Detach first: clearing src re-runs the media load algorithm, which fails
     // on an empty source and dispatches an `error` event. With the handler
@@ -80,6 +89,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
   error: null,
   errorId: null,
   available: null,
+  audioLevel: 0,
   autoSpokenId: null,
 
   ensureHealth: () => {
@@ -121,17 +131,41 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
       const el = new Audio(url);
       audio = el;
 
+      try {
+        playbackContext = new AudioContext();
+        const analyser = playbackContext.createAnalyser();
+        analyser.fftSize = 256;
+        playbackContext.createMediaElementSource(el).connect(analyser);
+        analyser.connect(playbackContext.destination);
+        const samples = new Uint8Array(analyser.fftSize);
+        const sampleLevel = () => {
+          if (!playbackContext || document.hidden) {
+            levelFrame = null;
+            return;
+          }
+          analyser.getByteTimeDomainData(samples);
+          let energy = 0;
+          for (const sample of samples) energy += (sample - 128) ** 2;
+          set({ audioLevel: Math.min(1, Math.sqrt(energy / samples.length) / 48) });
+          levelFrame = window.requestAnimationFrame(sampleLevel);
+        };
+        levelFrame = window.requestAnimationFrame(sampleLevel);
+      } catch {
+        // Playback uses the orb's procedural ripple when audio analysis is unavailable.
+      }
+
       el.onended = () => {
         if (mine !== token) return;
         teardown();
-        set({ state: 'idle', speakingId: null });
+        set({ state: 'idle', speakingId: null, audioLevel: 0 });
       };
       el.onerror = () => {
         if (mine !== token) return;
         teardown();
-        set({ state: 'idle', speakingId: null, error: 'Playback failed', errorId: id });
+        set({ state: 'idle', speakingId: null, audioLevel: 0, error: 'Playback failed', errorId: id });
       };
 
+      if (playbackContext?.state === 'suspended') await playbackContext.resume();
       await el.play();
       if (mine === token) set({ state: 'speaking', speakingId: id });
     } catch (err) {
@@ -141,6 +175,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
       set({
         state: 'idle',
         speakingId: null,
+        audioLevel: 0,
         error: err instanceof Error ? err.message : 'Speech synthesis failed',
         errorId: id,
       });
@@ -150,7 +185,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
   stop: () => {
     token += 1;
     teardown();
-    set({ state: 'idle', speakingId: null, error: null, errorId: null });
+    set({ state: 'idle', speakingId: null, audioLevel: 0, error: null, errorId: null });
   },
 }));
 
@@ -165,6 +200,7 @@ export function __resetTtsForTests(): void {
     error: null,
     errorId: null,
     available: null,
+    audioLevel: 0,
     autoSpokenId: null,
   });
 }

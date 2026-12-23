@@ -166,6 +166,14 @@ See [known test issues and baseline results](docs/my-notes/KNOWN_ISSUES.md) for 
 
 OpenFriday does not control the Windows desktop. It cannot open Chrome or files in Windows apps by voice.
 
+## Assistant UI
+
+The chat orb uses Friday’s existing voice and chat events: idle is ready, listening means the microphone is recording, thinking means a chat request is in flight, speaking means TTS audio is playing, error briefly marks a failed request, and offline dims the orb when configured voice output is unavailable. Reduced-motion mode shows a static glow. Audio level samples are held in memory only; the orb does not record or send audio.
+
+In the web GUI, hold Space while the page (not a text field) is focused, or hold the microphone button, then release to transcribe and send. The binding can be changed in Settings. A browser page cannot capture a global hotkey; the global desktop hotkey is a later phase. Speech requires the configured server STT/TTS backends and microphone permission. Desktop permission settings shown in the web UI are local preferences; `FRIDAY_DESKTOP_LEVEL` and server policy remain authoritative. Risk confirmation stays on. Telemetry remains off unless explicitly enabled in its existing separate opt-in.
+
+To refresh the orb after an update, press Ctrl+F5. If an older PWA shell remains, open DevTools → Application → Service Workers, unregister the worker, then reload.
+
 ## More detail
 
 - [Architecture notes](docs/my-notes/ARCHITECTURE.md)

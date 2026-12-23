@@ -806,6 +806,36 @@ export function SettingsPage() {
           </Section>
 
           {/* Speech */}
+          <Section title="Assistant">
+            <SettingRow label="Greeting" description="Show Friday’s greeting on the empty chat screen">
+              <button
+                role="switch"
+                aria-checked={settings.greetingEnabled}
+                onClick={() => { updateSettings({ greetingEnabled: !settings.greetingEnabled }); showSaved(); }}
+                className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
+                style={{ background: settings.greetingEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)' }}
+              ><span className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white" style={{ transform: settings.greetingEnabled ? 'translateX(20px)' : 'translateX(0)' }} /></button>
+            </SettingRow>
+            <SettingRow label="Push-to-talk key" description="Works only while this page is focused; hold and release to send">
+              <select aria-label="Push-to-talk key" value={settings.pushToTalkKey} onChange={(e) => { updateSettings({ pushToTalkKey: e.target.value as 'Space' | 'Control+Alt' }); showSaved(); }} className="rounded-md px-2 py-1 text-xs" style={{ color: 'var(--color-text)', background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                <option value="Space">Space</option>
+                <option value="Control+Alt">Ctrl + Alt</option>
+              </select>
+            </SettingRow>
+            <SettingRow label="Desktop permission level" description="Saved locally as a preference. The server’s FRIDAY_DESKTOP_LEVEL remains authoritative.">
+              <select aria-label="Desktop permission level" value={settings.desktopLevel} onChange={(e) => { updateSettings({ desktopLevel: Number(e.target.value) as 0 | 1 | 2 | 3 }); showSaved(); }} className="rounded-md px-2 py-1 text-xs" style={{ color: 'var(--color-text)', background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                <option value={0}>0 · Off</option><option value={1}>1 · Open approved items</option><option value={2}>2 · Guided</option><option value={3}>3 · Advanced</option>
+              </select>
+            </SettingRow>
+            <SettingRow label="Allow desktop actions" description="Local preference only; backend actions stay disabled by default">
+              <button role="switch" aria-checked={settings.desktopAllowActions} onClick={() => { updateSettings({ desktopAllowActions: !settings.desktopAllowActions }); showSaved(); }} className="relative w-11 h-6 rounded-full transition-colors cursor-pointer" style={{ background: settings.desktopAllowActions ? 'var(--color-accent)' : 'var(--color-bg-tertiary)' }}><span className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white" style={{ transform: settings.desktopAllowActions ? 'translateX(20px)' : 'translateX(0)' }} /></button>
+            </SettingRow>
+            <SettingRow label="Ask before risky steps" description="Always on. Risky desktop actions require confirmation.">
+              <input type="checkbox" checked={true} readOnly aria-label="Ask before risky steps (always on)" className="accent-[var(--color-accent)]" />
+            </SettingRow>
+          </Section>
+
+          {/* Speech */}
           <Section title="Speech">
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
               <button

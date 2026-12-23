@@ -1,5 +1,16 @@
 # OpenFriday manual checks
 
+## Assistant orb (web GUI)
+
+1. Start the API and web GUI, open Chat, and confirm the large amber orb and greeting are visible. A fresh chat should show `Ready` in the small orb.
+2. Enable Speech-to-Text in Settings. Focus the page outside the message field, hold Space, speak, and release. The orb should show Listening, then Thinking, and the transcript should be sent. Repeat by holding the microphone button.
+3. With Text-to-Speech enabled, read a reply aloud or enable automatic speech. Confirm the orb shows Speaking and ripples; when audio analysis is unavailable, it should still animate procedurally.
+4. Trigger a failed chat request and confirm a brief red/amber error state. Disconnect or disable the TTS backend and confirm the offline orb is dim.
+5. Turn on the operating system’s reduced-motion setting and reload. Confirm the orb is static. Change greeting and push-to-talk settings, reload, and confirm they persist.
+6. The browser hotkey works only while the OpenFriday page is focused and not while typing in an input; it cannot listen globally.
+
+Real microphone, speaker, and reduced-motion browser checks are **not run** by automated tests.
+
 Run from the repository root. Voice and local-model checks require the matching local services and hardware. GitHub checks need internet access and a username.
 
 1. With Ollama running: `uv run friday ask "hello"` answers.

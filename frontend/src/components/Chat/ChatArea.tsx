@@ -6,8 +6,10 @@ import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
-import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
+import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
+import { Orb } from '../Orb/Orb';
+import { resolveOrbState } from '../Orb/orb-state';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -20,6 +22,16 @@ export function ChatArea() {
   const activeId = useAppStore((s) => s.activeId);
   const messages = useAppStore((s) => s.messages);
   const streamState = useAppStore((s) => s.streamState);
+  const orbListening = useAppStore((s) => s.orbListening);
+  const orbLevel = useAppStore((s) => s.orbLevel);
+  const orbError = useAppStore((s) => s.orbError);
+  const greetingEnabled = useAppStore((s) => s.settings.greetingEnabled);
+  const pushToTalkKey = useAppStore((s) => s.settings.pushToTalkKey);
+  const voiceOutputEnabled = useAppStore((s) => s.settings.voiceOutputEnabled);
+  const ttsState = useTtsStore((s) => s.state);
+  const ttsAvailable = useTtsStore((s) => s.available);
+  const ttsLevel = useTtsStore((s) => s.audioLevel);
+  const ttsError = useTtsStore((s) => s.error);
   const systemPanelOpen = useAppStore((s) => s.systemPanelOpen);
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
   const navigate = useNavigate();
@@ -28,11 +40,18 @@ export function ChatArea() {
   const wasStreaming = useRef(false);
   const lastScrollTop = useRef(0);
   const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
+  const lastMessage = messages[messages.length - 1];
+  const orbState = resolveOrbState({
+    error: orbError || Boolean(ttsError) || (lastMessage?.role === 'assistant' && /^Sorry, an error/i.test(lastMessage.content)),
+    listening: orbListening,
+    speaking: ttsState === 'speaking',
+    thinking: isCurrentChatStreaming || ttsState === 'loading',
+    offline: voiceOutputEnabled && ttsAvailable === false,
+  });
 
   // Autoplay: speak a reply once it is finished, never while it streams -- a
   // partial sentence would be synthesized and then cut off by the next chunk.
   // autoSpokenId fences the message so re-renders cannot repeat it.
-  const voiceOutputEnabled = useAppStore((s) => s.settings.voiceOutputEnabled);
   const voiceAutoplay = useAppStore((s) => s.settings.voiceAutoplay);
   // Probe the backend as soon as voice output is switched on. Without this the
   // first reply could never autoplay: `available` is only set by ensureHealth,
@@ -135,7 +154,8 @@ export function ChatArea() {
   return (
     <div className="flex flex-col h-full">
       {/* Toggle bar */}
-      <div className="flex items-center justify-end px-3 py-1.5 shrink-0">
+      <div className="flex items-center justify-between px-3 py-1.5 shrink-0">
+        <Orb state={orbState} level={orbState === 'speaking' ? ttsLevel : orbLevel} />
         <button
           onClick={toggleSystemPanel}
           className="p-1.5 rounded-md transition-colors cursor-pointer"
@@ -182,17 +202,12 @@ export function ChatArea() {
       >
         {isEmpty ? (
           <div className="flex flex-col items-center justify-center h-full px-4">
-            <div
-              className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4"
-              style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
-            >
-              <Sparkles size={24} />
-            </div>
-            <h2 className="text-xl font-semibold mb-2" style={{ color: 'var(--color-text)' }}>
-              {getGreeting()}
-            </h2>
+            <Orb state={orbState} level={orbState === 'speaking' ? ttsLevel : orbLevel} size="large" showLabel={false} />
+            {greetingEnabled && <h2 className="text-xl font-semibold mt-5 mb-2" style={{ color: 'var(--color-text)' }}>
+              {getGreeting()}, I’m Friday.
+            </h2>}
             <p className="text-sm text-center max-w-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-              Ask anything. Your AI runs locally — private, fast, and always available.
+              Ask anything. Hold {pushToTalkKey === 'Space' ? 'Space' : 'Ctrl+Alt'} to speak, or use the microphone button.
             </p>
 
             {/* Quick action hints */}

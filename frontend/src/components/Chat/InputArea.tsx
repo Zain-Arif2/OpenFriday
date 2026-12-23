@@ -92,6 +92,8 @@ export function InputArea() {
   const streamState = useAppStore((s) => s.streamState);
   const messages = useAppStore((s) => s.messages);
   const speechEnabled = useAppStore((s) => s.settings.speechEnabled);
+  const pushToTalkKey = useAppStore((s) => s.settings.pushToTalkKey);
+  const setOrbSignals = useAppStore((s) => s.setOrbSignals);
   const maxTokens = useAppStore((s) => s.settings.maxTokens);
   const temperature = useAppStore((s) => s.settings.temperature);
   const createConversation = useAppStore((s) => s.createConversation);
@@ -109,9 +111,20 @@ export function InputArea() {
     state: speechState,
     error: speechError,
     available: speechAvailable,
+    audioLevel: speechAudioLevel,
     startRecording,
     stopRecording,
   } = useSpeech();
+
+  useEffect(() => {
+    setOrbSignals({ orbListening: speechState === 'recording', orbLevel: speechAudioLevel });
+  }, [speechState, speechAudioLevel, setOrbSignals]);
+  useEffect(() => {
+    if (!speechError) return;
+    setOrbSignals({ orbError: true });
+    const timer = window.setTimeout(() => setOrbSignals({ orbError: false }), 1800);
+    return () => window.clearTimeout(timer);
+  }, [speechError, setOrbSignals]);
 
   // Abort in-flight stream when the user switches models mid-generation.
   // This prevents errors from trying to continue a stream with a stale model.
@@ -173,8 +186,8 @@ export function InputArea() {
     resetStream();
   }, [resetStream]);
 
-  const sendMessage = useCallback(async () => {
-    const content = input.trim();
+  const sendMessage = useCallback(async (override?: string) => {
+    const content = (override ?? input).trim();
     if (!content || streamState.isStreaming) return;
     if (!selectedModel) {
       toast.error('Pick a model first (⌘K)');
@@ -555,6 +568,71 @@ export function InputArea() {
     maxTokens,
   ]);
 
+  const pointerMicHeldRef = useRef(false);
+  const pointerMicStartRef = useRef<Promise<void> | null>(null);
+  const handleMicHoldStart = useCallback(() => {
+    if (micDisabled || pointerMicHeldRef.current) return;
+    pointerMicHeldRef.current = true;
+    pointerMicStartRef.current = startRecording();
+  }, [micDisabled, startRecording]);
+  const handleMicHoldEnd = useCallback(async () => {
+    if (!pointerMicHeldRef.current) return;
+    pointerMicHeldRef.current = false;
+    await pointerMicStartRef.current;
+    try {
+      const text = await stopRecording();
+      if (text.trim()) await sendMessage(text);
+    } catch {
+      // Speech hook reports errors through its normal toast path.
+    }
+  }, [sendMessage, stopRecording]);
+
+  const pushToTalkHeldRef = useRef(false);
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null) => target instanceof HTMLElement
+      && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+    const matchesKey = (event: KeyboardEvent) => pushToTalkKey === 'Space'
+      ? event.code === 'Space' && !event.repeat
+      : event.ctrlKey && event.altKey && !event.repeat
+        && (event.code.startsWith('Control') || event.code.startsWith('Alt'));
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!speechEnabled || !speechAvailable || isEditable(event.target) || streamState.isStreaming) return;
+      if (!pushToTalkHeldRef.current && matchesKey(event)) {
+        event.preventDefault();
+        pushToTalkHeldRef.current = true;
+        void startRecording();
+      }
+    };
+    const stopAndSend = async () => {
+      if (!pushToTalkHeldRef.current) return;
+      pushToTalkHeldRef.current = false;
+      try {
+        const text = await stopRecording();
+        if (text.trim()) await sendMessage(text);
+      } catch {
+        // Speech hook reports errors through its normal toast path.
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      const modifierReleased = (event.code.startsWith('Control') || event.code.startsWith('Alt'))
+        && !(event.ctrlKey && event.altKey);
+      const release = pushToTalkKey === 'Space' ? event.code === 'Space' : modifierReleased;
+      if (release) {
+        event.preventDefault();
+        void stopAndSend();
+      }
+    };
+    const onBlur = () => { void stopAndSend(); void handleMicHoldEnd(); };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [pushToTalkKey, speechEnabled, speechAvailable, streamState.isStreaming, startRecording, stopRecording, sendMessage, handleMicHoldEnd]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -645,11 +723,13 @@ export function InputArea() {
             <MicButton
               state={speechState}
               onClick={handleMicClick}
+              onHoldStart={handleMicHoldStart}
+              onHoldEnd={() => { void handleMicHoldEnd(); }}
               disabled={micDisabled}
               reason={micReason}
             />
             <button
-              onClick={sendMessage}
+              onClick={() => { void sendMessage(); }}
               disabled={streamState.isStreaming || !input.trim() || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"

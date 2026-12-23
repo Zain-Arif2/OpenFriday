@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { SpeechState } from '../../hooks/useSpeech';
 
 interface MicButtonProps {
@@ -6,10 +6,13 @@ interface MicButtonProps {
   onClick: () => void;
   disabled?: boolean;
   reason?: 'not-enabled' | 'no-backend' | 'streaming';
+  onHoldStart?: () => void;
+  onHoldEnd?: () => void;
 }
 
-export function MicButton({ state, onClick, disabled, reason }: MicButtonProps) {
+export function MicButton({ state, onClick, disabled, reason, onHoldStart, onHoldEnd }: MicButtonProps) {
   const [showTooltip, setShowTooltip] = useState(false);
+  const pointerTriggered = useRef(false);
 
   const tooltipText =
     reason === 'not-enabled'
@@ -33,7 +36,11 @@ export function MicButton({ state, onClick, disabled, reason }: MicButtonProps) 
       onMouseLeave={() => setShowTooltip(false)}
     >
       <button
-        onClick={onClick}
+        onPointerDown={(event) => { pointerTriggered.current = true; event.currentTarget.setPointerCapture(event.pointerId); onHoldStart?.(); }}
+        onPointerUp={() => { onHoldEnd?.(); window.setTimeout(() => { pointerTriggered.current = false; }, 0); }}
+        onPointerCancel={() => { pointerTriggered.current = false; onHoldEnd?.(); }}
+        onLostPointerCapture={() => onHoldEnd?.()}
+        onClick={() => { if (pointerTriggered.current) { pointerTriggered.current = false; return; } onClick(); }}
         disabled={isInactive}
         className="p-2 rounded-xl transition-all shrink-0"
         style={{
