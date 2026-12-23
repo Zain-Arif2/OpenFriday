@@ -86,6 +86,49 @@ A 400 response usually means the model ID is wrong or unavailable, or the provid
 uv run friday ask --engine cloud --model "openrouter/google/gemma-4-26b-a4b-it:free" "hello in one line"
 ```
 
+### Skills (local `my_skills/` discovery)
+
+OpenFriday automatically discovers `*.toml` manifests from the repository's `my_skills/` directory in addition to `./skills` and `~/.openjarvis/skills/`. To copy local skills into your user skills directory (idempotently, for running `friday` from outside the repo), run:
+
+```powershell
+uv run friday skill install-local
+uv run friday skill list
+uv run friday skill info repo-health-check
+uv run friday skill run task-triage
+```
+
+### Tasks without an LLM
+
+Small local models (such as `qwen3.5:0.8b`) often struggle with tool calling. Use the direct deterministic CLI commands for everyday task management:
+
+```powershell
+uv run friday task add "Prepare demo" --due 2026-12-31
+uv run friday task list
+uv run friday task done <id>
+```
+
+### OpenRouter free models (no key required to list)
+
+```powershell
+uv run friday cloud free-models --tools-only
+uv run friday cloud use <id-from-list>
+uv run friday cloud current
+```
+
+### Scheduled weekday standup
+
+```powershell
+uv run friday standup schedule
+uv run friday scheduler list
+uv run friday standup unschedule
+```
+
+Note: scheduled tasks execute only while `friday serve` or `friday scheduler start` is running.
+
+### Voice fallback
+
+`speech.backend` stays `"auto"` by default. If a forced backend (such as `"openrouter"`) is unavailable because its API key is missing, Friday falls back automatically to the next healthy backend (`faster-whisper` for STT; `edge_tts` if installed, Windows SAPI via `pyttsx3`/PowerShell, and browser `speechSynthesis` in the GUI for TTS) and prints one clear line explaining why.
+
 ## Try it
 
 One-shot local chat:

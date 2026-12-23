@@ -66,3 +66,39 @@ Real OpenRouter key, microphone, speaker and no-credit account checks are **not 
 8. Deny microphone permission and confirm the screen shows the browser's real microphone error. Disable or disconnect the configured speech backend and confirm the reason explains voice input is unavailable.
 9. In a browser tab, hold-to-talk is page-scoped. Test the global wake loop in the CLI/desktop only; the web page does not claim to listen for “Hello Friday” hands-free.
 
+## Fixes and OpenRouter free models (copy-paste checks)
+
+### Skills discovery and execution
+- `uv run friday skill list` -> Expected: table listing `repo-health-check` and `task-triage`.
+- `uv run friday skill info repo-health-check` -> Expected: shows name `repo-health-check`, version `0.1.0`, `Steps: 2`.
+- `uv run friday skill install-local` -> Expected: copies `my_skills/*.toml` into `~/.openjarvis/skills/` (idempotent; second run reports skipped).
+- `uv run friday skill run task-triage` -> Expected: runs `task_tracker` then `think` (requires LLM/engine for `think` step).
+
+### Voice test (with and without key)
+- Without `OPENROUTER_API_KEY`: `uv run friday voice test` -> Expected: if `speech.backend` is forced to `openrouter`, prints one fallback line (`OPENROUTER_API_KEY not set`), uses `faster-whisper` for STT, and falls back to free TTS (`edge_tts` or `sapi` with `TTS engine:`).
+- With `OPENROUTER_API_KEY` set: `uv run friday voice test` -> Expected: validates model/voice/format against OpenRouter `/audio/speech/models`, prints real provider error for any 400 response without exposing the key.
+
+### Scheduler (weekday 9:00 standup)
+- `uv run friday standup schedule` -> Expected: `Scheduled dev_standup task <id>` (or `Replaced` on re-run), cron `0 9 * * 1-5`, next run time, and note that `friday serve` or `friday scheduler start` must be running.
+- `uv run friday scheduler list` -> Expected: table containing `dev_standup` with its next run timestamp.
+- `uv run friday standup unschedule` -> Expected: `Cancelled dev_standup task <id>` (second run prints `No active dev_standup schedule found.`).
+
+### `open_app` aliases and safety refusals
+- `uv run friday ask --agent orchestrator --tools open_app "open the working folder"` -> Expected: opens `C:\Users\pc\working` (from `[desktop].folder_aliases`).
+- `uv run friday ask --agent orchestrator --tools open_app "open C:\Windows\System32\cmd.exe"` -> Expected: refused with blocked safety policy message.
+- `uv run friday ask --agent orchestrator --tools open_app "open script.bat"` -> Expected: refused (`File blocked: .bat files cannot be opened.`).
+- Calling `open_app` with `kind="delete"` -> Expected: refused (`Not allowed: open_app cannot delete, move, rename, or overwrite files or folders.`).
+
+### Direct task CLI (no LLM)
+- `uv run friday task add "Smoke test task" --due 2099-12-31` -> Expected: `Added task <id>: Smoke test task`.
+- `uv run friday task list` -> Expected: lists `<id>: Smoke test task (due 2099-12-31)`.
+- `uv run friday task done <id>` -> Expected: `Completed task <id>: Smoke test task`.
+
+### OpenRouter free models CLI and GUI picker
+- `uv run friday cloud free-models --tools-only` -> Expected: table with `ID`, `Context`, `Tools` (`yes`).
+- `uv run friday cloud free-models --refresh` -> Expected: bypasses 6-hour cache and refreshes from OpenRouter (or shows offline fallback if offline).
+- `uv run friday cloud use <id>` -> Expected: validates against free-models list and prints `Default cloud model set to: <id>`. Invalid ID exits 1 with `Invalid free model id`.
+- `uv run friday cloud current` -> Expected: prints `Active cloud model: <id> (source: ...)`.
+- GUI model picker (`uv run friday gui` -> open model picker -> **Cloud** tab) -> Expected: **OpenRouter free** section populated from `GET /v1/cloud/free-models`, each row showing a small `free` badge; clicking selects it for chat.
+
+
