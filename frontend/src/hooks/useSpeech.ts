@@ -11,16 +11,29 @@ export function useSpeech() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const backendRef = useRef<string | undefined>(undefined);
+  const noticeShownRef = useRef(false);
 
   // Check if speech backend is available on mount
   useEffect(() => {
     fetchSpeechHealth()
-      .then((health) => setAvailable(health.available))
+      .then((health) => {
+        backendRef.current = health.backend;
+        setAvailable(health.available);
+      })
       .catch(() => setAvailable(false));
   }, []);
 
   const startRecording = useCallback(async (): Promise<void> => {
     setError(null);
+
+    if (backendRef.current === 'openrouter' && !noticeShownRef.current) {
+      const accepted = window.confirm(
+        'Your voice and replies are sent to OpenRouter and the selected provider for speech processing. Continue?',
+      );
+      if (!accepted) return;
+      noticeShownRef.current = true;
+    }
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setError('Microphone not supported in this browser');
