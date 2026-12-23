@@ -1485,6 +1485,21 @@ async def _reload_cloud_engine(request: Request):
     return {"status": "ok", "message": "Cloud engine reloaded"}
 
 
+@router.get("/v1/cloud/free-models")
+async def cloud_free_models(
+    tools_only: bool = False,
+    refresh: bool = False,
+):
+    """Return the cached/live list of free OpenRouter models (no key required)."""
+    from openjarvis.engine.openrouter_free_models import get_free_models
+
+    models, source = get_free_models(refresh=refresh, tools_only=tools_only)
+    return {
+        "source": source,
+        "models": [m.to_dict() for m in models],
+    }
+
+
 @router.get("/v1/cloud/keys/status")
 async def cloud_key_status():
     """Return cloud provider-key presence for the web model picker.

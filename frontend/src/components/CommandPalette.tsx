@@ -8,7 +8,9 @@ import {
   preloadModel,
   isTauri,
   getCloudKeyStatus,
+  getOpenRouterFreeModels,
   saveCloudKey,
+  type OpenRouterFreeModel,
 } from '../lib/api';
 
 /** Popular models that users can download from the catalogue. */
@@ -98,6 +100,8 @@ export function CommandPalette() {
   const [cloudKeyStatus, setCloudKeyStatus] = useState<Record<string, boolean>>({});
   const [cloudKeyError, setCloudKeyError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [freeModels, setFreeModels] = useState<OpenRouterFreeModel[]>([]);
+  const [freeModelsSource, setFreeModelsSource] = useState<string>('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   const models = useAppStore((s) => s.models);
@@ -135,6 +139,14 @@ export function CommandPalette() {
 
   useEffect(() => {
     void refreshCloudKeyStatus();
+    void getOpenRouterFreeModels()
+      .then((res) => {
+        setFreeModels(res.models);
+        setFreeModelsSource(res.source);
+      })
+      .catch(() => {
+        setFreeModels([]);
+      });
   }, [refreshCloudKeyStatus]);
 
   useEffect(() => {
@@ -466,6 +478,69 @@ export function CommandPalette() {
                   ? 'Add your API keys to use cloud models. Keys are stored in secure desktop storage.'
                   : 'Add your API key once. OpenFriday saves it locally on this computer for future sessions.'}
               </div>
+
+              {freeModels.length > 0 && (
+                <div className="mb-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Cloud size={14} style={{ color: 'var(--color-accent)' }} />
+                    <span className="text-xs font-medium" style={{ color: 'var(--color-text)' }}>
+                      OpenRouter free
+                    </span>
+                    <span
+                      className="text-[10px] px-1.5 py-0.5 rounded-full"
+                      style={{
+                        background: 'color-mix(in srgb, var(--color-success) 12%, transparent)',
+                        color: 'var(--color-success)',
+                      }}
+                    >
+                      free
+                    </span>
+                    {freeModelsSource && (
+                      <span className="text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                        {freeModelsSource}
+                      </span>
+                    )}
+                  </div>
+                  <div className="ml-5 flex flex-col gap-1">
+                    {freeModels.map((model) => {
+                      const fullId = model.id.startsWith('openrouter/')
+                        ? model.id
+                        : `openrouter/${model.id}`;
+                      const isActive = fullId === selectedModel || model.id === selectedModel;
+                      return (
+                        <button
+                          key={model.id}
+                          onClick={() => handleSelect(fullId)}
+                          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left cursor-pointer transition-colors"
+                          style={{ background: isActive ? 'var(--color-accent-subtle)' : 'transparent' }}
+                          onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = 'var(--color-bg-secondary)'; }}
+                          onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = 'transparent'; }}
+                        >
+                          <Cloud size={12} style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }} />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs truncate" style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text)', fontWeight: isActive ? 500 : 400 }}>
+                              {model.id}
+                            </div>
+                            <div className="text-[10px] truncate" style={{ color: 'var(--color-text-tertiary)' }}>
+                              {model.context_length ? `${model.context_length.toLocaleString()} ctx` : 'OpenRouter'}
+                              {model.tools ? ' · tools' : ''}
+                            </div>
+                          </div>
+                          <span
+                            className="text-[9px] px-1.5 py-0.5 rounded-full shrink-0"
+                            style={{
+                              background: 'color-mix(in srgb, var(--color-success) 12%, transparent)',
+                              color: 'var(--color-success)',
+                            }}
+                          >
+                            free
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {CLOUD_PROVIDERS.map((provider) => {
                 const key = apiKeys[provider.envKey] || '';

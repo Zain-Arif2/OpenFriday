@@ -406,12 +406,43 @@ def _openrouter_error_fields(exc: Exception) -> tuple[int | None, str, str]:
 def _openrouter_chat_completion(
     client: Any, create_kwargs: Dict[str, Any], *, model: str
 ) -> Any:
-    """Call OpenRouter and translate structured API errors into safe messages."""
+    """Call OpenRouter, rotating free models on 429 and sanitizing errors."""
+    from openjarvis.engine.openrouter_free_models import (
+        RATE_LIMIT_EXHAUSTED_MESSAGE,
+        call_with_rate_limit_rotation,
+        is_rate_limit_error,
+    )
+
+    api_model = str(create_kwargs.get("model") or model)
+    is_free_request = api_model.endswith(":free") or model.endswith(":free")
+
+    def _attempt(target_model: str) -> Any:
+        kwargs = {**create_kwargs, "model": target_model}
+        return _chat_completion_with_temperature_retry(client, kwargs)
+
+    def _on_switch(previous: str, nxt: str) -> None:
+        logger.warning(
+            "OpenRouter free model '%s' hit 429 rate limit; switched to '%s'.",
+            previous,
+            nxt,
+        )
+
     try:
+        if is_free_request:
+            resp, _used = call_with_rate_limit_rotation(
+                _attempt, api_model, on_switch=_on_switch
+            )
+            return resp
         return _chat_completion_with_temperature_retry(client, create_kwargs)
+    except RuntimeError as exc:
+        if str(exc) == RATE_LIMIT_EXHAUSTED_MESSAGE:
+            raise EngineProviderError(RATE_LIMIT_EXHAUSTED_MESSAGE) from None
+        raise
     except Exception as exc:
         if not _openrouter_api_status_error(exc):
             raise
+        if is_rate_limit_error(exc):
+            raise EngineProviderError(RATE_LIMIT_EXHAUSTED_MESSAGE) from None
         status, message, code = _openrouter_error_fields(exc)
         status_text = str(status) if status is not None else "HTTP error"
         code_text = f" (code: {code})" if code else ""

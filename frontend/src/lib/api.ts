@@ -48,6 +48,31 @@ async function readCloudKeyStatus(response: Response): Promise<CloudKeyStatus> {
   );
 }
 
+export interface OpenRouterFreeModel {
+  id: string;
+  context_length: number;
+  tools: boolean;
+  name?: string;
+}
+
+export async function getOpenRouterFreeModels(
+  options?: { toolsOnly?: boolean; refresh?: boolean },
+): Promise<{ source: string; models: OpenRouterFreeModel[] }> {
+  const params = new URLSearchParams();
+  if (options?.toolsOnly) params.set('tools_only', 'true');
+  if (options?.refresh) params.set('refresh', 'true');
+  const qs = params.toString();
+  const response = await apiFetch(`/v1/cloud/free-models${qs ? `?${qs}` : ''}`);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch OpenRouter free models (${response.status})`);
+  }
+  const data = await response.json();
+  return {
+    source: typeof data?.source === 'string' ? data.source : 'unknown',
+    models: Array.isArray(data?.models) ? data.models : [],
+  };
+}
+
 export async function getCloudKeyStatus(): Promise<CloudKeyStatus> {
   if (!isTauri()) {
     const response = await apiFetch('/v1/cloud/keys/status');
