@@ -1,6 +1,7 @@
 """Mock-only coverage for OpenRouter speech backends."""
 
 import base64
+import json
 from unittest.mock import patch
 
 import httpx
@@ -52,6 +53,55 @@ def test_tts_payload_omits_kokoro_voice_and_uses_model_default():
     assert result.metadata["model"] == "qwen/test"
 
 
+def test_qwen_next_direct_http_request_omits_rejected_fields_and_redacts_log(caplog):
+    backend = OpenRouterTTSBackend(
+        api_key="mock-secret", model="qwen/qwen-audio-3.1-tts-next"
+    )
+    spoken_text = "private phrase that must not appear in logs"
+    request_parts = {}
+
+    def fake_post(url, *, headers, json, timeout):
+        request = httpx.Request("POST", url, headers=headers, json=json)
+        request_parts.update(
+            url=str(request.url),
+            method=request.method,
+            content_type=request.headers.get("content-type"),
+            authorization=request.headers.get("authorization"),
+            body=request.read(),
+            timeout=timeout,
+        )
+        return _response(200)
+
+    with (
+        patch("openjarvis.speech._openrouter_speech.httpx.post", fake_post),
+        caplog.at_level("DEBUG", logger="openjarvis.speech.openrouter_tts"),
+    ):
+        result = backend.synthesize(
+            spoken_text,
+            voice_id="some-provider-voice",
+            speed=1.4,
+            output_format="mp3",
+        )
+
+    assert request_parts["url"] == "https://openrouter.ai/api/v1/audio/speech"
+    assert request_parts["method"] == "POST"
+    assert request_parts["content_type"] == "application/json"
+    assert request_parts["authorization"] == "Bearer mock-secret"
+    assert request_parts["timeout"] == 60.0
+    sent = json.loads(request_parts["body"])
+    assert sent == {
+        "model": "qwen/qwen-audio-3.1-tts-next",
+        "input": f"Speak in a warm, clear, natural assistant voice. {spoken_text}",
+        "response_format": "mp3",
+    }
+    assert "voice" not in sent
+    assert "speed" not in sent
+    assert result.format == "mp3"
+    assert spoken_text not in caplog.text
+    assert "mock-secret" not in caplog.text
+    assert "[redacted text:" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("status", "body", "expected"),
     [
@@ -83,6 +133,24 @@ def test_provider_error_does_not_show_authorization_or_key():
     assert "mock-secret" not in str(error.value)
 
 
+def test_provider_error_includes_status_reason_and_generation_id_safely():
+    backend = OpenRouterTTSBackend(api_key="mock-secret")
+    response = httpx.Response(
+        400,
+        json={"error": {"message": "voice parameter is unsupported", "code": 400}},
+        headers={"X-Generation-Id": "gen-test_123"},
+    )
+    with patch(
+        "openjarvis.speech.openrouter_tts.post_with_retry", return_value=response
+    ):
+        with pytest.raises(RuntimeError) as error:
+            backend.synthesize("hello", output_format="mp3")
+    assert "(400)" in str(error.value)
+    assert "voice parameter is unsupported" in str(error.value)
+    assert "generation id gen-test_123" in str(error.value)
+    assert "mock-secret" not in str(error.value)
+
+
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
@@ -94,7 +162,7 @@ def test_provider_error_does_not_show_authorization_or_key():
                     "metadata": {"raw": "detail", "provider_name": "Example"},
                 }
             },
-            "provider failed. detail. Example (provider code 42)",
+            "provider failed. Example (provider code 42)",
         ),
         ("plain provider error", "plain provider error"),
         ("", "Request failed"),

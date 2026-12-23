@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import threading
@@ -24,6 +25,8 @@ _KOKORO_VOICE_RE = re.compile(r"^[a-z][fm]_[a-z]+$")
 _MODEL_CACHE: tuple[float, dict[str, dict[str, object]]] | None = None
 _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE_TTL = 300.0
+_QWEN_PROMPT_DRIVEN_MODEL = "qwen/qwen-audio-3.1-tts-next"
+_LOG = logging.getLogger(__name__)
 
 
 def _validate_audio_response(
@@ -183,22 +186,34 @@ class OpenRouterTTSBackend(TTSBackend):
             voice = ""
         payload: dict[str, object] = {
             "model": self._model,
-            "input": text,
+            "input": (
+                f"Speak in a warm, clear, natural assistant voice. {text}"
+                if self._model == _QWEN_PROMPT_DRIVEN_MODEL
+                else text
+            ),
             "response_format": fmt,
         }
-        if voice:
+        is_prompt_driven_qwen = self._model == _QWEN_PROMPT_DRIVEN_MODEL
+        if voice and not is_prompt_driven_qwen:
             payload["voice"] = voice
-        if speed != 1.0:
+        if speed != 1.0 and not is_prompt_driven_qwen:
             payload["speed"] = speed
+        endpoint = f"{BASE_URL}/audio/speech"
+        _LOG.debug(
+            "OpenRouter TTS POST %s content_type=application/json payload=%s",
+            endpoint,
+            {
+                **payload,
+                "input": f"[redacted text: {len(str(payload['input']))} chars]",
+            },
+        )
         try:
-            response = post_with_retry(
-                f"{BASE_URL}/audio/speech", self._api_key, json=payload
-            )
+            response = post_with_retry(endpoint, self._api_key, json=payload)
             format_note = ""
             if response.status_code == 400 and fmt == "wav" and "mp3" in formats:
                 fallback_payload = {**payload, "response_format": "mp3"}
                 response = post_with_retry(
-                    f"{BASE_URL}/audio/speech", self._api_key, json=fallback_payload
+                    endpoint, self._api_key, json=fallback_payload
                 )
                 if response.is_success:
                     fmt = "mp3"

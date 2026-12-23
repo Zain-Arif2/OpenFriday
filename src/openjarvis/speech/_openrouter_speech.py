@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import httpx
 
 BASE_URL = "https://openrouter.ai/api/v1"
+_LOG = logging.getLogger(__name__)
 
 
 def safe_error(response: httpx.Response, api_key: str) -> str:
@@ -31,10 +33,10 @@ def safe_error(response: httpx.Response, api_key: str) -> str:
                 code = str(value)
             metadata = error.get("metadata")
             if isinstance(metadata, dict):
-                for field in ("raw", "provider_name"):
-                    value = metadata.get(field)
-                    if isinstance(value, str) and value.strip():
-                        pieces.append(value.strip())
+                # Provider raw fields can echo the submitted prompt; never expose them.
+                value = metadata.get("provider_name")
+                if isinstance(value, str) and value.strip():
+                    pieces.append(value.strip())
     elif response.text.strip():
         pieces.append(response.text.strip())
 
@@ -61,7 +63,10 @@ def post_with_retry(url: str, api_key: str, *, json: dict[str, Any]) -> httpx.Re
         try:
             response = httpx.post(
                 url,
-                headers={"Authorization": f"Bearer {api_key}"},
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
                 json=json,
                 timeout=60.0,
             )
@@ -91,6 +96,8 @@ def raise_for_openrouter(
         return
     status = response.status_code
     reason = safe_error(response, api_key)
+    generation_id = response.headers.get("X-Generation-Id", "")
+    generation_id = re.sub(r"[^a-zA-Z0-9._:-]", "", generation_id)[:128]
     if reason == "Request failed":
         context = "; ".join(
             item
@@ -102,14 +109,22 @@ def raise_for_openrouter(
         )
         if context:
             reason = f"Request failed for {context}"
+    _LOG.warning(
+        "OpenRouter speech request failed status=%s model=%s format=%s "
+        "generation_id=%s reason=%s",
+        status,
+        model or "unknown",
+        output_format or "unknown",
+        generation_id or "unavailable",
+        reason,
+    )
+    detail = f"{reason}; generation id {generation_id}" if generation_id else reason
     if status == 401:
-        raise RuntimeError(
-            "OpenRouter rejected the key (401); check OPENROUTER_API_KEY"
-        )
+        raise RuntimeError(f"OpenRouter rejected the key (401): {detail}")
     if status == 402:
-        raise RuntimeError(f"OpenRouter has no available credits (402): {reason}")
+        raise RuntimeError(f"OpenRouter has no available credits (402): {detail}")
     if status == 404:
-        raise RuntimeError(f"OpenRouter speech model was not found (404): {reason}")
+        raise RuntimeError(f"OpenRouter speech model was not found (404): {detail}")
     if status == 400:
-        raise RuntimeError(f"OpenRouter rejected the speech request (400): {reason}")
-    raise RuntimeError(f"OpenRouter speech request failed ({status}): {reason}")
+        raise RuntimeError(f"OpenRouter rejected the speech request (400): {detail}")
+    raise RuntimeError(f"OpenRouter speech request failed ({status}): {detail}")
