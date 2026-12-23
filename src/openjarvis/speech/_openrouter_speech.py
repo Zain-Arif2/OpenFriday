@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -38,6 +39,17 @@ def safe_error(response: httpx.Response, api_key: str) -> str:
                 value = metadata.get("provider_name")
                 if isinstance(value, str) and value.strip():
                     pieces.append(value.strip())
+        elif isinstance(error, str) and error.strip():
+            pieces.append(error.strip())
+        if not pieces:
+            for field in ("message", "detail", "reason", "error_description"):
+                value = payload.get(field)
+                if isinstance(value, str) and value.strip():
+                    pieces.append(value.strip())
+        if not pieces:
+            excerpt = _safe_json_excerpt(payload)
+            if excerpt:
+                pieces.append(excerpt)
     elif response.text.strip():
         pieces.append(response.text.strip())
 
@@ -56,6 +68,44 @@ def safe_error(response: httpx.Response, api_key: str) -> str:
             f"{message} (provider code {code})" if message else f"provider code {code}"
         )
     return message or "Request failed"
+
+
+def _safe_json_excerpt(payload: object) -> str:
+    """Render unfamiliar JSON errors without prompt or credential fields."""
+    safe = _sanitize_json_value(payload)
+    return json.dumps(safe, ensure_ascii=True, separators=(",", ":"))
+
+
+def _sanitize_json_value(value: object) -> object:
+    """Recursively sanitize JSON values while retaining safe error details."""
+    private_fields = {
+        "raw",
+        "input",
+        "prompt",
+        "text",
+        "authorization",
+        "api_key",
+        "apikey",
+        "token",
+        "headers",
+        "request",
+        "messages",
+        "content",
+    }
+    if isinstance(value, dict):
+        return {
+            str(key): _sanitize_json_value(item)
+            for key, item in value.items()
+            if str(key).lower().replace("-", "_") not in private_fields
+        }
+    if isinstance(value, list):
+        return [_sanitize_json_value(item) for item in value]
+    if isinstance(value, str):
+        value = re.sub(
+            r"(?i)\b(?:sk-or|sk|or-v1)-[a-z0-9_-]{8,}", "[redacted-key]", value
+        )
+        return re.sub(r"(?i)bearer\s+[a-z0-9._~+/-]+=*", "Bearer [redacted]", value)
+    return value
 
 
 def _safe_response_headers(response: httpx.Response) -> dict[str, str]:

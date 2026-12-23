@@ -258,6 +258,11 @@ def test_safe_debug_mode_logs_provider_reason_and_allowlisted_headers(caplog):
             "provider failed. Example (provider code 42)",
         ),
         ("plain provider error", "plain provider error"),
+        ({"error": "provider rejected request"}, "provider rejected request"),
+        (
+            {"error": {"message": "", "request": "private text", "status": 400}},
+            '{"error":{"message":"","status":400}}',
+        ),
         ("", "Request failed"),
         (
             {"error": {"message": "key sk-test_123456789abcdef was rejected"}},
