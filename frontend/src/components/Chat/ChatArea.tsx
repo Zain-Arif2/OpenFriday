@@ -6,17 +6,11 @@ import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
-import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
+import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X, Sparkles } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
 import { Orb } from '../Orb/Orb';
 import { resolveOrbState } from '../Orb/orb-state';
-
-function getGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 18) return 'Good afternoon';
-  return 'Good evening';
-}
+import { getGreeting } from '../../lib/greeting';
 
 export function ChatArea() {
   const activeId = useAppStore((s) => s.activeId);
@@ -156,14 +150,26 @@ export function ChatArea() {
       {/* Toggle bar */}
       <div className="flex items-center justify-between px-3 py-1.5 shrink-0">
         <Orb state={orbState} level={orbState === 'speaking' ? ttsLevel : orbLevel} />
-        <button
-          onClick={toggleSystemPanel}
-          className="p-1.5 rounded-md transition-colors cursor-pointer"
-          style={{ color: 'var(--color-text-tertiary)' }}
-          title={`${systemPanelOpen ? 'Hide' : 'Show'} system panel (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+I)`}
-        >
-          <PanelIcon size={16} />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => navigate('/friday')}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer hover:bg-[var(--color-bg-secondary)]"
+            style={{ color: 'var(--color-text-secondary)' }}
+            title="Open Friday mode"
+            aria-label="Open Friday mode"
+          >
+            <Sparkles size={14} style={{ color: 'var(--color-accent)' }} />
+            <span className="hidden sm:inline">Friday mode</span>
+          </button>
+          <button
+            onClick={toggleSystemPanel}
+            className="p-1.5 rounded-md transition-colors cursor-pointer"
+            style={{ color: 'var(--color-text-tertiary)' }}
+            title={`${systemPanelOpen ? 'Hide' : 'Show'} system panel (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+I)`}
+          >
+            <PanelIcon size={16} />
+          </button>
+        </div>
       </div>
 
       {/* Data sources banner */}

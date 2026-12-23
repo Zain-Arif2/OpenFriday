@@ -54,3 +54,15 @@ Install speech dependencies with `uv sync --extra speech`. Configure an availabl
 
 Real OpenRouter key, microphone, speaker and no-credit account checks are **not run** by mocks.
 
+# Friday mode
+
+1. Open `http://127.0.0.1:8000/friday` directly, then exit with Esc and with the top-right exit button.
+2. From normal chat, open the model/chat header and use **Friday mode**; verify the active model name and the same conversation history are shown.
+3. Enable Speech-to-Text in Settings and grant browser microphone permission. Hold Space, speak a short phrase, and release; verify the transcript appears and is sent, followed by a streamed reply.
+4. Hold the orb to talk and release; verify it records only while held. Mute the microphone, then try the shortcut and confirm it does not start recording.
+5. Enable voice replies and verify the orb/waveform follow actual playback. Turn the speaker off during idle and confirm no reply is spoken.
+6. Enable **Open in Friday mode by default**, reload the root URL, and confirm it opens `/friday`; turn the setting off and confirm the normal chat opens.
+7. Enable OS reduced-motion mode and verify the orb and waveform stay static except for the level indicator. Check at 1366×768 and a narrow window.
+8. Deny microphone permission and confirm the screen shows the browser's real microphone error. Disable or disconnect the configured speech backend and confirm the reason explains voice input is unavailable.
+9. In a browser tab, hold-to-talk is page-scoped. Test the global wake loop in the CLI/desktop only; the web page does not claim to listen for “Hello Friday” hands-free.
+

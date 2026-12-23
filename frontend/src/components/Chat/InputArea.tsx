@@ -80,7 +80,13 @@ function useResearchCorpusSync(enabled: boolean): {
   return state;
 }
 
-export function InputArea() {
+interface InputAreaProps {
+  hidden?: boolean;
+  fridayMode?: boolean;
+  onSpeechError?: (message: string) => void;
+}
+
+export function InputArea({ hidden = false, fridayMode = false, onSpeechError }: InputAreaProps) {
   const [input, setInput] = useState('');
   const [agentToolsEnabled, setAgentToolsEnabled] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -152,8 +158,9 @@ export function InputArea() {
   useEffect(() => {
     if (speechError) {
       toast.error(speechError, { duration: 8000 });
+      onSpeechError?.(speechError);
     }
-  }, [speechError]);
+  }, [speechError, onSpeechError]);
 
   const handleMicClick = useCallback(async () => {
     if (speechState === 'recording') {
@@ -186,7 +193,7 @@ export function InputArea() {
     resetStream();
   }, [resetStream]);
 
-  const sendMessage = useCallback(async (override?: string) => {
+  const sendMessage = useCallback(async (override?: string, ephemeral = false) => {
     const content = (override ?? input).trim();
     if (!content || streamState.isStreaming) return;
     if (!selectedModel) {
@@ -206,6 +213,7 @@ export function InputArea() {
       role: 'user',
       content,
       timestamp: Date.now(),
+      ephemeral,
     };
     addMessage(convId, userMsg);
 
@@ -222,6 +230,7 @@ export function InputArea() {
       content: '',
       timestamp: Date.now(),
       isResearch: deepResearch || undefined,
+      ephemeral,
     };
     addMessage(convId, assistantMsg);
 
@@ -256,7 +265,7 @@ export function InputArea() {
       activeToolCalls: [],
       content: '',
     });
-    useAppStore.getState().addLogEntry({
+    if (!ephemeral) useAppStore.getState().addLogEntry({
       timestamp: Date.now(),
       level: 'info',
       category: 'chat',
@@ -292,7 +301,7 @@ export function InputArea() {
               [...researchTraces],
               flushSources(),
             );
-            useAppStore.getState().addLogEntry({
+            if (!ephemeral) useAppStore.getState().addLogEntry({
               timestamp: Date.now(),
               level: 'info',
               category: 'tool',
@@ -358,7 +367,7 @@ export function InputArea() {
               ? `${accumulatedContent}\n\n**Research stopped:** ${msg}`
               : `**Research failed:** ${msg}`;
             setStreamState({ content: accumulatedContent, phase: '' });
-            useAppStore.getState().addLogEntry({
+            if (!ephemeral) useAppStore.getState().addLogEntry({
               timestamp: Date.now(),
               level: 'error',
               category: 'chat',
@@ -408,7 +417,7 @@ export function InputArea() {
           setStreamState({ phase: 'Agent thinking...' });
         } else if (eventName === 'inference_start') {
           setStreamState({ phase: 'Generating...' });
-          useAppStore.getState().addLogEntry({
+          if (!ephemeral) useAppStore.getState().addLogEntry({
             timestamp: Date.now(), level: 'info', category: 'chat',
             message: `Generating with ${selectedModel}...`,
           });
@@ -427,7 +436,7 @@ export function InputArea() {
               activeToolCalls: [...toolCalls],
             });
             updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
-            useAppStore.getState().addLogEntry({
+            if (!ephemeral) useAppStore.getState().addLogEntry({
               timestamp: Date.now(), level: 'info', category: 'tool',
               message: `Calling ${data.tool}(${serializeToolCallArguments(data.arguments)})`,
             });
@@ -485,7 +494,7 @@ export function InputArea() {
         const errMsg = err?.message || String(err);
         accumulatedContent =
           accumulatedContent || `Error: ${errMsg}`;
-        useAppStore.getState().addLogEntry({
+        if (!ephemeral) useAppStore.getState().addLogEntry({
           timestamp: Date.now(), level: 'error', category: 'chat',
           message: `Stream error: ${errMsg}`,
         });
@@ -536,7 +545,7 @@ export function InputArea() {
         timerRef.current = null;
       }
       resetStream();
-      useAppStore.getState().addLogEntry({
+      if (!ephemeral) useAppStore.getState().addLogEntry({
         timestamp: Date.now(), level: 'info', category: 'chat',
         message: `Response: ${accumulatedContent.length} chars`,
       });
@@ -581,11 +590,23 @@ export function InputArea() {
     await pointerMicStartRef.current;
     try {
       const text = await stopRecording();
-      if (text.trim()) await sendMessage(text);
+      if (text.trim()) await sendMessage(text, fridayMode);
     } catch {
       // Speech hook reports errors through its normal toast path.
     }
-  }, [sendMessage, stopRecording]);
+  }, [fridayMode, sendMessage, stopRecording]);
+
+  useEffect(() => {
+    if (!fridayMode) return;
+    const start = () => handleMicHoldStart();
+    const stop = () => { void handleMicHoldEnd(); };
+    window.addEventListener('friday-mode-push-to-talk-start', start);
+    window.addEventListener('friday-mode-push-to-talk-stop', stop);
+    return () => {
+      window.removeEventListener('friday-mode-push-to-talk-start', start);
+      window.removeEventListener('friday-mode-push-to-talk-stop', stop);
+    };
+  }, [fridayMode, handleMicHoldStart, handleMicHoldEnd]);
 
   const pushToTalkHeldRef = useRef(false);
   useEffect(() => {
@@ -608,7 +629,7 @@ export function InputArea() {
       pushToTalkHeldRef.current = false;
       try {
         const text = await stopRecording();
-        if (text.trim()) await sendMessage(text);
+        if (text.trim()) await sendMessage(text, fridayMode);
       } catch {
         // Speech hook reports errors through its normal toast path.
       }
@@ -631,7 +652,7 @@ export function InputArea() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [pushToTalkKey, speechEnabled, speechAvailable, streamState.isStreaming, startRecording, stopRecording, sendMessage, handleMicHoldEnd]);
+  }, [pushToTalkKey, speechEnabled, speechAvailable, streamState.isStreaming, startRecording, stopRecording, sendMessage, handleMicHoldEnd, fridayMode]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -641,7 +662,7 @@ export function InputArea() {
   };
 
   return (
-    <div className="px-4 pb-4 pt-2" style={{ maxWidth: 'var(--chat-max-width)', margin: '0 auto', width: '100%' }}>
+    <div hidden={hidden} aria-hidden={hidden || undefined} className="px-4 pb-4 pt-2" style={{ maxWidth: 'var(--chat-max-width)', margin: '0 auto', width: '100%' }}>
       <div className="mb-2 flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <button

@@ -127,6 +127,8 @@ export interface ChatMessage {
   usage?: TokenUsage;
   telemetry?: MessageTelemetry;
   audio?: { url: string };
+  /** Keep voice-session messages in memory without writing transcript text to localStorage. */
+  ephemeral?: boolean;
 }
 
 export interface Conversation {

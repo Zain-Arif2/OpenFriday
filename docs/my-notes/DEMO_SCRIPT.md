@@ -67,3 +67,10 @@ Say: “Friday, what time is it?” Then say a sentence without “Friday” and
 
 The GUI was checked in Chrome with Playwright: page title `OpenFriday`, amber accent `#F59E0B`, and the assistant rendered the reply `UI_REPLY_FINAL` after a chat message. `uv run friday gui` was not launched during this check because the existing Vite and API dev servers were already running. Close by mentioning the Apache 2.0 license and the OpenJarvis fork credit in the README.
 
+# Friday mode demo
+
+1. Open `http://127.0.0.1:8000/friday` (or enable **Open in Friday mode by default** in Speech settings).
+2. Show the minimal OpenFriday header, selected model, live orb, transcript area, waveform, and microphone/speaker/exit controls.
+3. Hold Space or the orb, say a short prompt, and release. Show listening, thinking, streamed reply, and spoken playback if the configured TTS backend is available.
+4. Point out that the same in-session voice turn is visible in normal chat, and that audio and transcript content are not written to activity logs or localStorage.
+5. Exit with Esc to return to normal chat. Clarify that browser hotkeys are page-only and the “Hello Friday” wake loop is CLI/desktop only.

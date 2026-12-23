@@ -20,6 +20,7 @@ interface TtsStore {
   errorId: string | null;
   /** null until the health probe has answered. */
   available: boolean | null;
+  healthReason: string | null;
   audioLevel: number;
   /** Last message spoken by autoplay, so a re-render never repeats it. */
   autoSpokenId: string | null;
@@ -89,6 +90,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
   error: null,
   errorId: null,
   available: null,
+  healthReason: null,
   audioLevel: 0,
   autoSpokenId: null,
 
@@ -96,11 +98,11 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     if (healthProbe) return healthProbe;
     healthProbe = fetchTtsHealth()
       .then((health) => {
-        set({ available: health.available });
+        set({ available: health.available, healthReason: health.reason ?? null });
         if (!health.available) healthProbe = null;
       })
       .catch(() => {
-        set({ available: false });
+        set({ available: false, healthReason: 'Could not reach the speech server.' });
         healthProbe = null;
       });
     return healthProbe;
@@ -200,6 +202,7 @@ export function __resetTtsForTests(): void {
     error: null,
     errorId: null,
     available: null,
+    healthReason: null,
     audioLevel: 0,
     autoSpokenId: null,
   });

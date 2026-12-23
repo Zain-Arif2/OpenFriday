@@ -88,7 +88,18 @@ function loadConversations(): ConversationStore {
 }
 
 function saveConversations(store: ConversationStore): void {
-  localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(store));
+  const persisted: ConversationStore = {
+    ...store,
+    conversations: Object.fromEntries(
+      Object.entries(store.conversations).map(([id, conversation]) => [id, {
+        ...conversation,
+        messages: conversation.messages
+          .filter((message) => !message.ephemeral)
+          .map(({ ephemeral: _ephemeral, ...message }) => message),
+      }]),
+    ),
+  };
+  localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(persisted));
 }
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -109,6 +120,7 @@ interface Settings {
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
   greetingEnabled: boolean;
+  openFridayModeByDefault: boolean;
   pushToTalkKey: 'Space' | 'Control+Alt';
   desktopLevel: 0 | 1 | 2 | 3;
   desktopAllowActions: boolean;
@@ -131,6 +143,7 @@ function loadSettings(): Settings {
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     greetingEnabled: true,
+    openFridayModeByDefault: false,
     pushToTalkKey: 'Space',
     desktopLevel: 0,
     desktopAllowActions: false,
@@ -370,6 +383,11 @@ export const useAppStore = create<AppState>((set, get) => {
 
     createConversation: (model?: string) => {
       const store = loadConversations();
+      for (const conversation of get().conversations) {
+        if (conversation.messages.some((message) => message.ephemeral)) {
+          store.conversations[conversation.id] = conversation;
+        }
+      }
       const conv: Conversation = {
         id: generateId(),
         title: 'New chat',
@@ -394,8 +412,10 @@ export const useAppStore = create<AppState>((set, get) => {
     selectConversation: (id: string) => {
       const store = loadConversations();
       store.activeId = id;
+      const inMemory = get().conversations.find((conversation) => conversation.id === id);
+      const conv = inMemory ?? store.conversations[id];
+      if (conv) store.conversations[id] = conv;
       saveConversations(store);
-      const conv = store.conversations[id];
       set({
         activeId: id,
         messages: conv ? conv.messages : [],
@@ -432,17 +452,21 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
       const store = loadConversations();
-      const conv = store.conversations[conversationId];
+      const conv = get().conversations.find((conversation) => conversation.id === conversationId)
+        ?? store.conversations[conversationId];
       set({ messages: conv ? conv.messages : [] });
     },
 
     addMessage: (conversationId: string, message: ChatMessage) => {
       const store = loadConversations();
-      const conv = store.conversations[conversationId];
+      const inMemory = get().conversations.find((conversation) => conversation.id === conversationId);
+      const source = inMemory ?? store.conversations[conversationId];
+      const conv = source ? { ...source, messages: [...source.messages] } : undefined;
       if (!conv) return;
+      store.conversations[conversationId] = conv;
       conv.messages.push(message);
       conv.updatedAt = Date.now();
-      if (message.role === 'user' && conv.title === 'New chat') {
+      if (message.role === 'user' && !message.ephemeral && conv.title === 'New chat') {
         conv.title =
           message.content.slice(0, 50) +
           (message.content.length > 50 ? '...' : '');
@@ -469,8 +493,11 @@ export const useAppStore = create<AppState>((set, get) => {
       researchSources?: ResearchSource[],
     ) => {
       const store = loadConversations();
-      const conv = store.conversations[conversationId];
+      const inMemory = get().conversations.find((conversation) => conversation.id === conversationId);
+      const source = inMemory ?? store.conversations[conversationId];
+      const conv = source ? { ...source, messages: [...source.messages] } : undefined;
       if (!conv) return;
+      store.conversations[conversationId] = conv;
       const lastMsg = conv.messages[conv.messages.length - 1];
       if (lastMsg && lastMsg.role === 'assistant') {
         lastMsg.content = content;

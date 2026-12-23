@@ -178,6 +178,12 @@ In the web GUI, hold Space while the page (not a text field) is focused, or hold
 
 To refresh the orb after an update, press Ctrl+F5. If an older PWA shell remains, open DevTools → Application → Service Workers, unregister the worker, then reload.
 
+## Friday mode
+
+Friday mode is a full-screen voice-first view at `http://127.0.0.1:8000/friday`. Open it with the **Friday mode** button in chat; exit with Esc or the back button. The Speech settings include **Open in Friday mode by default** (off by default). Friday mode shares the active chat session and uses the same model, streaming, microphone, and speech backends as normal chat.
+
+Hold Space (or the configured push-to-talk key) or hold the orb to record; release to transcribe and send. The microphone is active only while held. Voice turns appear in the shared chat for the current app session but are not added to activity logs or saved in localStorage; raw audio is never saved. Browser pages cannot capture global hotkeys. “Hello Friday” wake-word listening is available only in the CLI/desktop wake loop, not in this browser view. Microphone and speaker controls are at the top right. Voice input needs a configured STT backend and browser microphone permission; spoken replies need a configured TTS backend.
+
 ## Voice with OpenRouter
 
 OpenRouter provides cloud speech input and output using `OPENROUTER_API_KEY` in the API server environment. The default TTS model is `google/gemini-3.8-flash-lite-tts` (Kore voice, PCM output); the default STT model is `openai/whisper-1`. Override them with `OPENROUTER_TTS_MODEL` and `OPENROUTER_STT_MODEL`. Current models are listed at `https://openrouter.ai/api/v1/audio/speech/models` and `https://openrouter.ai/api/v1/audio/transcriptions/models`.

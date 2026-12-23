@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Routes, Route } from 'react-router';
+import { Routes, Route, useLocation, useNavigate } from 'react-router';
 import { Layout } from './components/Layout';
 import { ChatPage } from './pages/ChatPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -17,8 +17,13 @@ import { OptInModal } from './components/OptInModal';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
+import { FridayMode } from './pages/FridayMode';
+import { FRIDAY_MODE_ROUTE, shouldOpenFridayModeAtStartup } from './pages/friday-mode';
 
 export default function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const startupRouteHandled = useRef(false);
   const [setupDone, setSetupDone] = useState(!isTauri());
   const handleSetupReady = useCallback(() => {
     setSetupDone(true);
@@ -47,6 +52,14 @@ export default function App() {
   const setOptInModalOpen = useAppStore((s) => s.setOptInModalOpen);
   const markOptInModalSeen = useAppStore((s) => s.markOptInModalSeen);
   const savings = useAppStore((s) => s.savings);
+
+  useEffect(() => {
+    if (!setupDone || startupRouteHandled.current) return;
+    startupRouteHandled.current = true;
+    if (shouldOpenFridayModeAtStartup(location.pathname, settings.openFridayModeByDefault)) {
+      navigate(FRIDAY_MODE_ROUTE, { replace: true });
+    }
+  }, [location.pathname, navigate, settings.openFridayModeByDefault, setupDone]);
 
   // Apply theme class to <html>
   useEffect(() => {
@@ -192,6 +205,7 @@ export default function App() {
     <>
       <UpdateChecker />
       <Routes>
+        <Route path="friday" element={<FridayMode />} />
         <Route element={<Layout />}>
           <Route index element={<ChatPage />} />
           <Route path="dashboard" element={<DashboardPage />} />

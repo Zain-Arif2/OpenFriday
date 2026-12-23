@@ -48,6 +48,7 @@ export function Orb({ state, level = 0, size = 'small', showLabel = true }: OrbP
     <div className={`friday-orb-wrap friday-orb-${size}`} aria-live="polite">
       <div ref={rootRef} className={`friday-orb friday-orb-state-${state}`} role="img" aria-label={`Friday: ${ORB_LABELS[state]}`}>
         <span className="friday-orb-ring" />
+        <span className="friday-orb-dash" aria-hidden="true" />
         <span className="friday-orb-core"><span>F</span></span>
         <span className="friday-orb-ripple friday-orb-ripple-a" />
         <span className="friday-orb-ripple friday-orb-ripple-b" />

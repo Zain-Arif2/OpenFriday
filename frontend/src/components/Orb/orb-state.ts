@@ -1,4 +1,4 @@
-export type OrbState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error' | 'offline';
+export type OrbState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error' | 'offline' | 'muted';
 
 export interface OrbSignals {
   listening: boolean;
@@ -24,6 +24,7 @@ export const ORB_LABELS: Record<OrbState, string> = {
   speaking: 'Speaking',
   error: 'Something went wrong',
   offline: 'Voice unavailable',
+  muted: 'Muted',
 };
 
 export function shouldAnimateOrb(reducedMotion: boolean, hidden: boolean): boolean {

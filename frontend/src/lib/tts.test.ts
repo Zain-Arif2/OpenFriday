@@ -191,15 +191,17 @@ describe('shared voice output', () => {
   });
 
   it('retries health after an unavailable response', async () => {
-    health.mockResolvedValueOnce({ available: false });
+    health.mockResolvedValueOnce({ available: false, reason: 'No voice backend configured' });
     health.mockResolvedValueOnce({ available: true });
 
     await useTtsStore.getState().ensureHealth();
     expect(useTtsStore.getState().available).toBe(false);
+    expect(useTtsStore.getState().healthReason).toBe('No voice backend configured');
     await useTtsStore.getState().ensureHealth();
 
     expect(health).toHaveBeenCalledTimes(2);
     expect(useTtsStore.getState().available).toBe(true);
+    expect(useTtsStore.getState().healthReason).toBeNull();
   });
 
   it('retries health after a network error', async () => {

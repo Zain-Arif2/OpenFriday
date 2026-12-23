@@ -837,6 +837,17 @@ export function SettingsPage() {
 
           {/* Speech */}
           <Section title="Speech">
+            <SettingRow label="Open in Friday mode by default" description="Start the web app at /friday. Turn this off to start in normal chat.">
+              <button
+                role="switch"
+                aria-checked={settings.openFridayModeByDefault}
+                onClick={() => { updateSettings({ openFridayModeByDefault: !settings.openFridayModeByDefault }); showSaved(); }}
+                className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
+                style={{ background: settings.openFridayModeByDefault ? 'var(--color-accent)' : 'var(--color-bg-tertiary)' }}
+              >
+                <span className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white" style={{ transform: settings.openFridayModeByDefault ? 'translateX(20px)' : 'translateX(0)' }} />
+              </button>
+            </SettingRow>
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
               <button
                 onClick={() => { updateSettings({ speechEnabled: !settings.speechEnabled }); showSaved(); }}
