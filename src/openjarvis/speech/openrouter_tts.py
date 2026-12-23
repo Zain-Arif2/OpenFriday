@@ -157,6 +157,15 @@ class OpenRouterTTSBackend(TTSBackend):
             response = post_with_retry(
                 f"{BASE_URL}/audio/speech", self._api_key, json=payload
             )
+            format_note = ""
+            if response.status_code == 400 and fmt == "wav" and "mp3" in formats:
+                fallback_payload = {**payload, "response_format": "mp3"}
+                response = post_with_retry(
+                    f"{BASE_URL}/audio/speech", self._api_key, json=fallback_payload
+                )
+                if response.is_success:
+                    fmt = "mp3"
+                    format_note = "WAV was rejected; retried once using MP3."
             raise_for_openrouter(
                 response,
                 self._api_key,
@@ -178,6 +187,7 @@ class OpenRouterTTSBackend(TTSBackend):
                 "model": self._model,
                 "requested_format": requested_format,
                 **({"voice_note": voice_note} if voice_note else {}),
+                **({"format_note": format_note} if format_note else {}),
             },
         )
 

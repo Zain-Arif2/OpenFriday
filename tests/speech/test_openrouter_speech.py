@@ -190,6 +190,26 @@ def test_tts_uses_supported_format_and_model_default_for_invalid_voice():
     )
 
 
+def test_tts_retries_mp3_once_when_advertised_wav_gets_400():
+    backend = OpenRouterTTSBackend(api_key="mock-secret", model="qwen/test")
+    with (
+        patch(
+            "openjarvis.speech.openrouter_tts._fetch_model_catalog",
+            return_value={"qwen/test": {"voices": [], "formats": ["wav", "mp3"]}},
+        ),
+        patch(
+            "openjarvis.speech.openrouter_tts.post_with_retry",
+            side_effect=[_response(400), _response(200)],
+        ) as post,
+    ):
+        result = backend.synthesize("hello", output_format="wav")
+    assert post.call_count == 2
+    assert post.call_args_list[0].kwargs["json"]["response_format"] == "wav"
+    assert post.call_args_list[1].kwargs["json"]["response_format"] == "mp3"
+    assert result.format == "mp3"
+    assert result.metadata["format_note"] == "WAV was rejected; retried once using MP3."
+
+
 def test_unknown_tts_model_lists_available_ids():
     backend = OpenRouterTTSBackend(api_key="mock-secret", model="qwen/missing")
     with patch(

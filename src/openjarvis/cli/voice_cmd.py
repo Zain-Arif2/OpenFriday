@@ -83,6 +83,8 @@ def test_voice(mic: bool, debug: bool) -> None:
         console.print(f"TTS voice: {result.voice_id or 'model default'}")
         if result.metadata.get("voice_note"):
             console.print(result.metadata["voice_note"])
+        if result.metadata.get("format_note"):
+            console.print(result.metadata["format_note"])
         try:
             from openjarvis.speech.voice_io import play_wav
 
