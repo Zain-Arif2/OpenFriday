@@ -254,6 +254,7 @@ class Jarvis:
         max_tokens: Optional[int] = None,
         context: bool = True,
         channel: Optional[Any] = None,
+        approval_callback: Optional[Any] = None,
     ) -> str:
         """Send a query and return the response text."""
         result = self.ask_full(
@@ -265,6 +266,7 @@ class Jarvis:
             max_tokens=max_tokens,
             context=context,
             channel=channel,
+            approval_callback=approval_callback,
         )
         return result["content"]
 
@@ -279,6 +281,7 @@ class Jarvis:
         max_tokens: Optional[int] = None,
         context: bool = True,
         channel: Optional[Any] = None,
+        approval_callback: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Send a query and return the full result dict.
 
@@ -319,6 +322,7 @@ class Jarvis:
                 max_tokens=max_tokens,
                 context=context,
                 channel=channel,
+                approval_callback=approval_callback,
             )
 
         # Direct engine mode
@@ -459,6 +463,7 @@ class Jarvis:
         max_tokens: int,
         context: bool,
         channel: Optional[Any] = None,
+        approval_callback: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Run an agent and return the result dict."""
         import openjarvis.agents  # noqa: F401
@@ -485,6 +490,7 @@ class Jarvis:
                 self._engine,
                 model_name,
                 channel=channel,
+                approval_callback=approval_callback,
             )
 
         agent_kwargs: Dict[str, Any] = {
@@ -495,6 +501,9 @@ class Jarvis:
         if getattr(agent_cls, "accepts_tools", False):
             agent_kwargs["tools"] = tool_objects
             agent_kwargs["max_turns"] = self._config.agent.max_turns
+            if approval_callback is not None:
+                agent_kwargs["interactive"] = True
+                agent_kwargs["confirm_callback"] = approval_callback
         from openjarvis.security.runtime import agent_security_kwargs
 
         agent_kwargs.update(

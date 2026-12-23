@@ -77,7 +77,26 @@ def listen_loop(
                 speak_fn("Goodbye.", console, session)
                 break
             try:
-                response = ask_fn(command, agent=agent, tools=tools)
+                from openjarvis.tools.open_app import parse_new_folder_shortcut
+
+                if parse_new_folder_shortcut(command) is None:
+                    response = ask_fn(command, agent=agent, tools=tools)
+                else:
+
+                    def voice_approval(prompt: str) -> bool:
+                        speak_fn(prompt, console, session)
+                        answer = record_fn(console, session)
+                        if not isinstance(answer, str):
+                            return False
+                        normalized = re.sub(r"[.!?,;:]+$", "", answer.strip())
+                        return normalized.casefold() == "yes"
+
+                    response = ask_fn(
+                        command,
+                        agent=agent,
+                        tools=tools,
+                        approval_callback=voice_approval,
+                    )
             except Exception as exc:
                 console.print(f"[red]Assistant error: {exc}[/red]")
                 continue

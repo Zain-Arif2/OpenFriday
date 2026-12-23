@@ -35,6 +35,29 @@ _DOMAIN = re.compile(
 )
 _SIMPLE_OPEN = re.compile(r"^open\s+(.+)$", re.IGNORECASE)
 _HINGLISH_OPEN = re.compile(r"^(.+?)\s+(?:kholo|open\s+karo)$", re.IGNORECASE)
+_CREATE_FOLDER = re.compile(
+    r"^(?:create\s+a\s+folder\s+called|make\s+a\s+folder\s+named)\s+(.+?)"
+    r"(?:\s+and\s+open\s+it)?$",
+    re.IGNORECASE,
+)
+_FOLDER_BANAO = re.compile(r"^folder\s+banao\s+(.+?)$", re.IGNORECASE)
+_NAMED_FOLDER_BANAO = re.compile(
+    r"^(.+?)\s+naam\s+ka\s+folder\s+banao(?:\s+aur\s+kholo)?$",
+    re.IGNORECASE,
+)
+
+
+def parse_new_folder_shortcut(text: str) -> dict[str, Any] | None:
+    """Recognize the exact English and Hinglish folder-create phrases."""
+    phrase = re.sub(r"[.!?,;:]+$", "", text.strip()).strip()
+    match = (
+        _CREATE_FOLDER.fullmatch(phrase)
+        or _FOLDER_BANAO.fullmatch(phrase)
+        or _NAMED_FOLDER_BANAO.fullmatch(phrase)
+    )
+    if match is None:
+        return None
+    return {"kind": "new_folder", "target": match.group(1).strip(), "open_after": True}
 
 
 def parse_open_shortcut(text: str) -> dict[str, str] | None:
@@ -63,7 +86,7 @@ def parse_open_shortcut(text: str) -> dict[str, str] | None:
 
 @ToolRegistry.register("open_app")
 class OpenAppTool(BaseTool):
-    """Open allowlisted apps, safe URLs, or existing allowed folders."""
+    """Open allowlisted targets and create one explicitly approved folder."""
 
     tool_id = "open_app"
 
@@ -71,11 +94,15 @@ class OpenAppTool(BaseTool):
         self,
         allowed_dirs: list[str | Path] | None = None,
         desktop_level: int = 1,
+        allow_actions: bool = False,
+        approval_callback: Any = None,
     ) -> None:
         default = Path.home() / "working"
         roots = allowed_dirs if allowed_dirs is not None else [default]
         self._allowed_dirs = [Path(p).expanduser().resolve() for p in roots]
         self._desktop_level = desktop_level
+        self._allow_actions = allow_actions is True
+        self._approval_callback = approval_callback
 
     @property
     def spec(self) -> ToolSpec:
@@ -124,6 +151,12 @@ class OpenAppTool(BaseTool):
                     "Desktop actions are disabled by FRIDAY_DESKTOP_LEVEL."
                 )
             target = raw_target.strip()
+            if kind == "new_folder":
+                return self._create_folder(
+                    raw_target,
+                    parent=params.get("parent"),
+                    open_after=params.get("open_after", True),
+                )
             if not target or any(ord(c) < 32 for c in target):
                 return self._result("A valid target is required.")
             if kind == "app":
@@ -236,6 +269,130 @@ class OpenAppTool(BaseTool):
             return self._result("Desktop opening is unsupported on this platform.")
         startfile(str(path))
         return self._result(f"Opened {path}.", True)
+
+    def _create_folder(
+        self,
+        name: str,
+        *,
+        parent: Any = None,
+        open_after: Any = True,
+    ) -> ToolResult:
+        if not self._valid_folder_name(name):
+            return self._result("Folder name is invalid or reserved.")
+        if not isinstance(open_after, bool):
+            return self._result("open_after must be true or false.")
+
+        if not self._allowed_dirs:
+            return self._result("No allowed parent directory is configured.")
+        parent_value = parent if parent not in {None, ""} else self._allowed_dirs[0]
+        parent_text = str(parent_value)
+        parent_path = self._resolve_allowed_folder(parent_text)
+        if isinstance(parent_path, str):
+            return self._result(parent_path)
+        folder_path = parent_path / name
+
+        # Existing directories can be opened without granting create permission.
+        if folder_path.exists():
+            if not folder_path.is_dir():
+                return self._result(f"A file already exists at {folder_path}.")
+            if not open_after:
+                return self._result(f"Folder already exists: {folder_path}.", True)
+            opened = self._open_folder(str(folder_path))
+            if opened.success:
+                return self._result(f"Folder already exists; {opened.content}", True)
+            return self._result(
+                f"Folder already exists at {folder_path}, but could not open it: "
+                f"{opened.content}"
+            )
+
+        if not self._allow_actions:
+            return self._result(
+                "Not allowed: folder creation requires FRIDAY_ALLOW_ACTIONS."
+            )
+        if self._approval_callback is None:
+            return self._result(
+                f"Not allowed: approval is required to create folder {folder_path}."
+            )
+        approval_prompt = f"Create folder {folder_path}? yes/no"
+        try:
+            approved = self._approval_callback(approval_prompt)
+        except Exception as exc:
+            return self._result(f"Folder creation approval failed: {exc}")
+        if approved is not True:
+            return self._result(f"Folder creation not approved: {folder_path}.")
+
+        try:
+            os.makedirs(folder_path, exist_ok=False)
+        except FileExistsError:
+            if folder_path.is_dir():
+                if not open_after:
+                    return self._result(f"Folder already exists: {folder_path}.", True)
+                opened = self._open_folder(str(folder_path))
+                if opened.success:
+                    return self._result(
+                        f"Folder already exists; {opened.content}", True
+                    )
+                return self._result(
+                    f"Folder already exists at {folder_path}, but could not open it: "
+                    f"{opened.content}"
+                )
+            return self._result(f"A file already exists at {folder_path}.")
+        except PermissionError:
+            return self._result(
+                f"Could not create folder {folder_path}: permission denied."
+            )
+        except OSError as exc:
+            return self._result(f"Could not create folder {folder_path}: {exc}")
+
+        if not open_after:
+            return self._result(f"Created folder {folder_path}.", True)
+        try:
+            startfile = getattr(os, "startfile", None)
+            if startfile is None:
+                return self._result(
+                    f"Created folder {folder_path}, but opening it is unsupported."
+                )
+            startfile(str(folder_path))
+        except Exception as exc:
+            return self._result(
+                f"Created folder {folder_path}, but could not open it: {exc}"
+            )
+        return self._result(f"Created and opened folder {folder_path}.", True)
+
+    @staticmethod
+    def _valid_folder_name(name: str) -> bool:
+        if not name or len(name) > 80 or name in {".", ".."}:
+            return False
+        if name != name.strip() or name.endswith((".", " ")) or ".." in name:
+            return False
+        if not all(char.isalpha() or char.isdigit() or char in " ._-" for char in name):
+            return False
+        stem = name.split(".", 1)[0].upper()
+        if stem in {"CON", "PRN", "AUX", "NUL"}:
+            return False
+        if re.fullmatch(r"(?:COM|LPT)[1-9]", stem):
+            return False
+        return True
+
+    def _resolve_allowed_folder(self, target: str) -> Path | str:
+        raw = Path(target).expanduser()
+        if ".." in raw.parts or target.startswith(("\\\\", "//")):
+            return "Folder blocked: traversal and network paths are not allowed."
+        try:
+            path = raw.resolve(strict=True)
+        except FileNotFoundError:
+            return f"Folder not found: {target}"
+        except OSError as exc:
+            return f"Folder path could not be resolved: {exc}"
+        if not path.is_dir():
+            return f"Folder not found: {target}"
+        if self._is_blocked_folder(path):
+            return "Folder blocked: system and profile locations are not allowed."
+        if not any(
+            path == root or path.is_relative_to(root) for root in self._allowed_dirs
+        ):
+            return "Folder blocked: it is outside the allowed directories."
+        return path
 
     @staticmethod
     def _is_blocked_folder(path: Path) -> bool:

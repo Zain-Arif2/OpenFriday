@@ -660,9 +660,12 @@ class OrchestratorAgent(ToolUsingAgent):
 
     def _answer_open_app_shortcut(self, input: str) -> Optional[AgentResult]:
         """Run a recognized open request before calling the language model."""
-        from openjarvis.tools.open_app import parse_open_shortcut
+        from openjarvis.tools.open_app import (
+            parse_new_folder_shortcut,
+            parse_open_shortcut,
+        )
 
-        shortcut = parse_open_shortcut(input)
+        shortcut = parse_new_folder_shortcut(input) or parse_open_shortcut(input)
         if shortcut is None or not any(
             tool.spec.name == "open_app" for tool in self._tools
         ):

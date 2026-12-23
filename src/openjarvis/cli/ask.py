@@ -312,6 +312,7 @@ def _build_tools(
     model_name: str,
     *,
     channel=None,
+    approval_callback=None,
 ):
     """Instantiate tool objects from names.
 
@@ -365,6 +366,8 @@ def _build_tools(
                 tool_cls(
                     allowed_dirs=desktop.allowed_dirs,
                     desktop_level=desktop.level,
+                    allow_actions=desktop.allow_actions,
+                    approval_callback=approval_callback,
                 )
             )
         elif name in {"file_read", "file_write", "apply_patch", "browser_screenshot"}:
@@ -433,7 +436,13 @@ def _run_agent(
         # Trigger tool registration
         import openjarvis.tools  # noqa: F401
 
-        tools = _build_tools(tool_names, config, engine, model_name)
+        tools = _build_tools(
+            tool_names,
+            config,
+            engine,
+            model_name,
+            approval_callback=None if yes else confirm_callback,
+        )
 
     # MCP tools from config.tools.mcp.servers. Loaded regardless of
     # tool_names — if the caller passed --tools, the loader filters MCP

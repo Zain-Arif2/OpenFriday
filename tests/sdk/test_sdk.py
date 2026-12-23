@@ -118,6 +118,40 @@ class TestJarvisAsk:
             assert engine.generate.call_count == 0
             assistant.close()
 
+    def test_voice_sdk_passes_folder_approval_to_open_app(self, tmp_path, monkeypatch):
+        import os
+        import sys
+
+        from openjarvis.agents.orchestrator import OrchestratorAgent
+        from openjarvis.core.registry import AgentRegistry, ToolRegistry
+        from openjarvis.tools.open_app import OpenAppTool
+
+        if not AgentRegistry.contains("orchestrator"):
+            AgentRegistry.register_value("orchestrator", OrchestratorAgent)
+        if not ToolRegistry.contains("open_app"):
+            ToolRegistry.register_value("open_app", OpenAppTool)
+        cfg = JarvisConfig()
+        cfg.agent.default_agent = "orchestrator"
+        cfg.tools.enabled = "open_app"
+        cfg.desktop.allowed_dirs = [str(tmp_path)]
+        cfg.desktop.allow_actions = True
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(os, "startfile", lambda _path: None, raising=False)
+        prompts = []
+        engine = _make_engine("model should not be called")
+        with patch("openjarvis.sdk.get_engine", return_value=("mock", engine)):
+            assistant = Jarvis(config=cfg, model="test-model")
+            result = assistant.ask(
+                "create a folder called Voice Demo",
+                agent="orchestrator",
+                approval_callback=lambda prompt: prompts.append(prompt) or True,
+            )
+            assert "Created and opened folder" in result
+            assert prompts == [f"Create folder {tmp_path / 'Voice Demo'}? yes/no"]
+            assert (tmp_path / "Voice Demo").is_dir()
+            assert engine.generate.call_count == 0
+            assistant.close()
+
     def test_simple_agent_ignores_tool_security_kwargs(self):
         from openjarvis.agents.simple import SimpleAgent
         from openjarvis.core.registry import AgentRegistry

@@ -176,11 +176,279 @@ def test_desktop_level_zero_blocks_all_actions(monkeypatch, windows) -> None:
     assert "disabled" in result.content
 
 
-def test_aliases_and_unavailable_kinds() -> None:
+def test_new_folder_requires_actions_and_other_kinds_are_unavailable() -> None:
     assert OpenAppTool._open_app.__name__ == "_open_app"
     result = OpenAppTool().execute(kind="new_folder", target="example")
     assert not result.success
-    assert "not available" in result.content
+    assert "requires FRIDAY_ALLOW_ACTIONS" in result.content
     file_result = OpenAppTool().execute(kind="file", target="payload.bat")
     assert not file_result.success
     assert "not available" in file_result.content
+
+
+def test_new_folder_creates_inside_allowed_parent_and_reports_full_approval(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    parent.mkdir()
+    startfile_calls = []
+    monkeypatch.setattr(
+        os, "startfile", lambda path: startfile_calls.append(path), raising=False
+    )
+    prompts = []
+    tool = OpenAppTool(
+        [parent],
+        allow_actions=True,
+        approval_callback=lambda prompt: prompts.append(prompt) or True,
+    )
+
+    result = tool.execute(kind="new_folder", target="Demo Notes")
+    created = parent / "Demo Notes"
+
+    assert result.success
+    assert created.is_dir()
+    assert prompts == [f"Create folder {created}? yes/no"]
+    assert startfile_calls == [str(created)]
+    assert f"Created and opened folder {created}" in result.content
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        ".",
+        "..",
+        "bad/name",
+        "bad\\name",
+        "bad:name",
+        "trailing.",
+        "trailing ",
+        "a..b",
+        "CON",
+        "con.txt",
+        "PRN",
+        "AUX",
+        "NUL",
+        "COM1",
+        "LPT9",
+        "x" * 81,
+    ],
+)
+def test_new_folder_rejects_invalid_and_reserved_names(
+    name, tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    parent.mkdir()
+    tool = OpenAppTool(
+        [parent],
+        allow_actions=True,
+        approval_callback=lambda _prompt: pytest.fail("invalid name must not prompt"),
+    )
+
+    result = tool.execute(kind="new_folder", target=name)
+
+    assert not result.success
+    assert "invalid or reserved" in result.content
+    assert list(parent.iterdir()) == []
+
+
+def test_new_folder_unicode_name_is_allowed(tmp_path, monkeypatch, windows) -> None:
+    parent = tmp_path / "working"
+    parent.mkdir()
+    tool = OpenAppTool(
+        [parent], allow_actions=True, approval_callback=lambda _prompt: True
+    )
+    monkeypatch.setattr(os, "startfile", lambda *_: None, raising=False)
+
+    result = tool.execute(kind="new_folder", target="Mój Folder 2026", open_after=False)
+
+    assert result.success
+    assert (parent / "Mój Folder 2026").is_dir()
+
+
+def test_new_folder_blocks_parent_outside_allowlist(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    outside = tmp_path / "outside"
+    parent.mkdir()
+    outside.mkdir()
+    tool = OpenAppTool(
+        [parent],
+        allow_actions=True,
+        approval_callback=lambda _prompt: pytest.fail("outside parent must not prompt"),
+    )
+
+    result = tool.execute(kind="new_folder", target="Blocked", parent=str(outside))
+
+    assert not result.success
+    assert "outside the allowed directories" in result.content
+    assert not (outside / "Blocked").exists()
+
+
+def test_new_folder_rejects_symlink_parent_escape(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    outside = tmp_path / "outside"
+    parent.mkdir()
+    outside.mkdir()
+    link = parent / "escape"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable")
+    tool = OpenAppTool(
+        [parent],
+        allow_actions=True,
+        approval_callback=lambda _prompt: pytest.fail("symlink escape must not prompt"),
+    )
+
+    result = tool.execute(kind="new_folder", target="Blocked", parent=str(link))
+
+    assert not result.success
+    assert "outside the allowed directories" in result.content
+    assert not (outside / "Blocked").exists()
+
+
+def test_new_folder_gating_does_not_affect_other_open_kinds(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    parent.mkdir()
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    tool = OpenAppTool([parent], allow_actions=False)
+
+    denied = tool.execute(kind="new_folder", target="Nope")
+    url_result = tool.execute(kind="url", target="example.com")
+
+    assert not denied.success
+    assert "FRIDAY_ALLOW_ACTIONS" in denied.content
+    assert not (parent / "Nope").exists()
+    assert url_result.success
+    assert opened == ["https://example.com"]
+
+
+def test_new_folder_requires_approval_even_when_actions_are_enabled(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    parent.mkdir()
+    tool = OpenAppTool([parent], allow_actions=True)
+
+    result = tool.execute(kind="new_folder", target="Needs Approval")
+
+    assert not result.success
+    assert "approval is required" in result.content
+    assert not (parent / "Needs Approval").exists()
+
+
+def test_new_folder_denied_approval_creates_nothing(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    parent.mkdir()
+    prompts = []
+    tool = OpenAppTool(
+        [parent],
+        allow_actions=True,
+        approval_callback=lambda prompt: prompts.append(prompt) or False,
+    )
+
+    result = tool.execute(kind="new_folder", target="Declined")
+
+    assert not result.success
+    assert "not approved" in result.content
+    assert prompts == [f"Create folder {parent / 'Declined'}? yes/no"]
+    assert not (parent / "Declined").exists()
+
+
+def test_existing_new_folder_is_not_modified_and_is_opened(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    existing = parent / "Existing"
+    existing.mkdir(parents=True)
+    opened = []
+    monkeypatch.setattr(
+        os, "startfile", lambda path: opened.append(path), raising=False
+    )
+    tool = OpenAppTool([parent], allow_actions=False)
+
+    result = tool.execute(kind="new_folder", target="Existing")
+
+    assert result.success
+    assert "already exists" in result.content
+    assert opened == [str(existing)]
+    assert list(parent.iterdir()) == [existing]
+
+
+def test_new_folder_permission_error_is_reported(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    parent.mkdir()
+    monkeypatch.setattr(
+        "openjarvis.tools.open_app.os.makedirs",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(PermissionError("denied")),
+    )
+    tool = OpenAppTool(
+        [parent], allow_actions=True, approval_callback=lambda _prompt: True
+    )
+
+    result = tool.execute(kind="new_folder", target="No Permission")
+
+    assert not result.success
+    assert "permission denied" in result.content
+    assert not (parent / "No Permission").exists()
+
+
+def test_new_folder_reports_open_failure_separately(
+    tmp_path, monkeypatch, windows
+) -> None:
+    parent = tmp_path / "working"
+    parent.mkdir()
+    monkeypatch.setattr(
+        os,
+        "startfile",
+        lambda *_: (_ for _ in ()).throw(OSError("shell failed")),
+        raising=False,
+    )
+    tool = OpenAppTool(
+        [parent], allow_actions=True, approval_callback=lambda _prompt: True
+    )
+
+    result = tool.execute(kind="new_folder", target="Created but not opened")
+
+    assert not result.success
+    assert "Created folder" in result.content
+    assert "could not open it: shell failed" in result.content
+    assert (parent / "Created but not opened").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        (
+            "create a folder called Demo Notes and open it",
+            {"kind": "new_folder", "target": "Demo Notes", "open_after": True},
+        ),
+        (
+            "make a folder named Demo Notes",
+            {"kind": "new_folder", "target": "Demo Notes", "open_after": True},
+        ),
+        (
+            "folder banao Demo Notes",
+            {"kind": "new_folder", "target": "Demo Notes", "open_after": True},
+        ),
+        (
+            "Demo Notes naam ka folder banao aur kholo",
+            {"kind": "new_folder", "target": "Demo Notes", "open_after": True},
+        ),
+    ],
+)
+def test_new_folder_shortcuts(phrase, expected) -> None:
+    from openjarvis.tools.open_app import parse_new_folder_shortcut
+
+    assert parse_new_folder_shortcut(phrase) == expected

@@ -251,6 +251,15 @@ def chat(
                 kwargs: dict = {"bus": bus}
 
                 if getattr(agent_cls, "accepts_tools", False):
+
+                    def _confirm(prompt: str) -> bool:
+                        console.print(
+                            f"[yellow]Confirm:[/yellow] {prompt} [y/N] ",
+                            end="",
+                        )
+                        ans = input().strip().lower()
+                        return ans in ("y", "yes")
+
                     tool_names_list = resolve_tool_names(
                         tools,
                         getattr(config.tools, "enabled", None),
@@ -273,6 +282,8 @@ def chat(
                                             tcls(
                                                 allowed_dirs=config.desktop.allowed_dirs,
                                                 desktop_level=config.desktop.level,
+                                                allow_actions=config.desktop.allow_actions,
+                                                approval_callback=_confirm,
                                             )
                                         )
                                     else:
@@ -292,14 +303,6 @@ def chat(
                     if tool_instances:
                         kwargs["tools"] = tool_instances
                     kwargs["max_turns"] = config.agent.max_turns
-
-                    def _confirm(prompt: str) -> bool:
-                        console.print(
-                            f"[yellow]Confirm:[/yellow] {prompt} [y/N] ",
-                            end="",
-                        )
-                        ans = input().strip().lower()
-                        return ans in ("y", "yes")
 
                     kwargs["interactive"] = True
                     kwargs["confirm_callback"] = _confirm

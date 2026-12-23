@@ -16,15 +16,15 @@ OpenFriday is a personal assistant built on the OpenJarvis framework. It runs lo
 | Spoken `ask` answers | `friday ask --speak` reads a one-shot answer aloud using the existing speech stack. |
 | `friday standup` | Runs `dev_standup` and speaks the briefing; `--no-speak` prints it only. |
 | Scheduled standup | Uses the built-in scheduler to run the standup on weekdays at 09:00 in the selected IANA timezone. |
-| `open_app` tool | Opens six allowlisted Windows apps, safe web URLs, and existing folders under the configured working directory. |
+| `open_app` tool | Opens six allowlisted Windows apps and safe URLs, opens existing allowed folders, and creates one approved folder when actions are enabled. |
 
 ## Desktop control
 
 The Friday preset enables `open_app`. It opens Chrome, Edge, Notepad, Calculator, VS Code, and Explorer by fixed aliases, accepts `http`/`https` URLs and bare domains (including `gmail`), and opens existing folders beneath the configured allowlist. App launches use fixed executable names or known install paths and a list of arguments with shell execution disabled. Folder paths are resolved and checked against the allowlist, including symlink escapes. Non-Windows systems return an unsupported-platform result.
 
-Simple requests such as `open chrome`, `open gmail`, `open example.com`, `chrome kholo`, and `gmail open karo` are recognized before model inference when the orchestrator has `open_app` enabled. Other phrasing goes through the selected agent, which can still call the tool. The same routing is used by `friday ask`, `friday chat`, and `friday listen`; voice input and spoken output need working STT/TTS backends.
+Simple requests such as `open chrome`, `open gmail`, `open example.com`, `chrome kholo`, and `gmail open karo` are recognized before model inference when the orchestrator has `open_app` enabled. Folder-create phrases such as `create a folder called Demo Notes`, `make a folder named Demo Notes`, and `folder banao Demo Notes` are routed the same way. Other phrasing goes through the selected agent, which can still call the tool. The same routing is used by `friday ask`, `friday chat`, and `friday listen`; voice input and spoken output need working STT/TTS backends.
 
-Desktop policy is read from the `[desktop]` config section, with `FRIDAY_DESKTOP_LEVEL` and `FRIDAY_ALLOW_ACTIONS` environment overrides. The default desktop level is 1; level 0 disables opening. `FRIDAY_ASK_BEFORE_RISKY` cannot disable approval requirements. Folder creation and other changes, file opening, arbitrary installed-app discovery, app trust and approval prompts are not implemented in Phase 1. No shell commands, file deletion, moving, renaming, or editing are provided.
+Desktop policy is read from the `[desktop]` config section, with `FRIDAY_DESKTOP_LEVEL` and `FRIDAY_ALLOW_ACTIONS` environment overrides. The default desktop level is 1; level 0 disables desktop actions. Folder creation requires actions to be enabled and explicit approval showing the full resolved path. Voice mode speaks that path and accepts only a spoken `yes`. `FRIDAY_ASK_BEFORE_RISKY` cannot disable approval requirements. File opening, arbitrary installed-app discovery, app trust and app-launch approval prompts are not implemented. No shell commands, file deletion, moving, renaming, or editing of existing files are provided.
 
 ## Install
 

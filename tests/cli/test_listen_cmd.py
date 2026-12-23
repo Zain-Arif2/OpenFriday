@@ -94,6 +94,43 @@ def test_wake_word_alone_prompts_and_accepts_follow_up_without_wake() -> None:
     )
 
 
+@pytest.mark.parametrize(("answer", "approved"), [("yes", True), ("no", False)])
+def test_folder_creation_speaks_full_path_and_requires_spoken_yes(
+    answer: str, approved: bool
+) -> None:
+    ask, speak = Mock(return_value="Folder request complete."), Mock()
+    utterances = deque(
+        ["Friday, create a folder called Demo Notes and open it", answer, VOICE_EXIT]
+    )
+
+    def ask_with_voice_approval(command, *, approval_callback, **kwargs):
+        assert command == "create a folder called Demo Notes and open it"
+        assert (
+            approval_callback(
+                "Create folder C:\\Users\\pc\\working\\Demo Notes? yes/no"
+            )
+            is approved
+        )
+        return "Folder request complete."
+
+    ask.side_effect = ask_with_voice_approval
+    listen_loop(
+        Console(quiet=True),
+        Mock(),
+        "friday",
+        "orchestrator",
+        ["open_app"],
+        record_fn=lambda *_: utterances.popleft(),
+        ask_fn=ask,
+        speak_fn=speak,
+    )
+
+    assert speak.call_args_list[0].args[0] == (
+        "Create folder C:\\Users\\pc\\working\\Demo Notes? yes/no"
+    )
+    assert speak.call_args_list[-1].args[0] == "Folder request complete."
+
+
 @pytest.mark.parametrize("phrase", ["Friday stop listening", "Friday goodbye."])
 def test_stop_phrases_exit_without_asking(phrase: str) -> None:
     ask, speak = Mock(), Mock()
