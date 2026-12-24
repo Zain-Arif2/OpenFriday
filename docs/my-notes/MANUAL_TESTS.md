@@ -125,4 +125,107 @@ Real OpenRouter key, microphone, speaker and no-credit account checks are **not 
 - Say/type `open cmd.exe` -> Expected: refused by safety policy; never claims success.
 - Real browser/mic/GUI verification is **not run** in headless sandbox.
 
+### Tiered desktop control (Levels 0–3)
+- `uv run friday desktop level` -> Expected: shows current level (`0`–`3`) and description.
+- `uv run friday desktop level 1` -> Expected: sets level 1 (`open_file`, `open_url`, `window_control`, `media_control`, `screen_look`).
+- Level 1 checks: `open the resume pdf`, `search youtube for lo-fi`, `minimize chrome`, `volume kam karo`.
+- Level 2 check: raise to level 2 in `/friday` settings popover (confirm dialog appears), verify red `"Friday is controlling your PC"` banner + Stop button, test approval card with Notepad; verify typing into a `Login` or `PowerShell` window is refused.
+- Kill switch: press `Ctrl+Alt+Q` or click **Stop** -> Expected: level immediately drops to `0`.
+- `uv run friday desktop log` -> Expected: table of recent sanitized audit entries (no screenshots, no secrets).
+- Refusals at all levels: `open cmd.exe`, `open script.bat`, delete file/folder.
+- Real OS/GUI actions are **not run** in headless sandbox.
+
+### `/friday` HUD redesign (browser checklist)
+- First interaction triggers the 2–3s boot sequence (progress bar + status lines), skippable with any key, then plays the time-aware greeting.
+- States visible: idle (slow ring breathing), listening (expanded rings + reactive waveform), thinking (fast arcs + `"Processing..."`), speaking (per-word pulse via `speechSynthesis` `boundary`), approval (amber pulse + Allow/Deny card), error (brief flicker + single toast).
+- Long/markdown reply: main caption shows only 1–2 clean sentences + `"Details are on screen."`; pressing `D` opens the markdown Details drawer; TTS speaks at most 2 short sentences plus `"I've put the details on screen, sir."`.
+- Hotkeys: `H` toggles 4 HUD panels (`SYSTEM`, `ASSISTANT`, `TASKS`, `ACTIONS`), `T` toggles transcript with copy buttons, `M` mutes voice, `F` toggles fullscreen, `?` shows shortcut overlay, `Esc` cancels/closes, `Ctrl+Alt+Q` triggers kill switch.
+- Theme toggle in Settings switches Amber (`#F59E0B`) / Ice Blue (`#38BDF8`); `prefers-reduced-motion` stops ring rotation and particles; works offline with zero external fonts or CDNs.
+- Real browser screenshots and mic checks are **not run** in this sandbox (no Playwright browser session).
+
+### Multi-command & politeness normalization (EN + Roman Urdu)
+- `"Friday please open Chrome And Weather and open weather"` -> Expected: opens Chrome and Weather search once (deduplicated); replies `"Opened Chrome and Weather, sir."`.
+- `"open chrome and weather"` -> Expected: inherits verb `open`; opens Chrome and Weather.
+- `"hello friday open the working folder"` -> Expected: strips wake word, opens `C:\Users\pc\working`.
+- `"friday chrome aur weather kholo"` -> Expected: distributive Roman Urdu `kholo`; opens Chrome and Weather.
+- `"chrome kholo phir youtube kholo"` -> Expected: opens Chrome then YouTube (`https://www.youtube.com`).
+- `"please open chrome, then open weather"` -> Expected: splits on comma/`then`; opens both.
+- `"open chrome and open cmd.exe"` -> Expected: Chrome opens; `cmd.exe` is refused by safety policy; reply reflects both without claiming `cmd.exe` succeeded.
+- Optional weather city: `uv run friday config set persona.city Lahore`.
+
+### Hindi (Devanagari), Jarvis wake name, and real weather
+- `"Jarvis open YouTube, then search Mr Beast, then tell me the weather"` -> Expected: opens `https://www.youtube.com`, searches YouTube for `Mr+Beast`, then speaks real Open-Meteo weather.
+- `"जारविस यूट्यूब खोलो फिर मिस्टर बीस सर्च करो, वेदर बताओ"` -> Expected: same 3 steps with `"मिस्टर बीस"` mapped to `"Mr Beast"`.
+- `"weather in Lahore"` / `"faisalabad ka mausam"` / `"लाहौर का मौसम"` -> Expected: calls `weather` tool and speaks grounded numbers (e.g. `"It's 18 degrees and clear in Faisalabad, sir. High 24, low 11."`).
+- Default STT language in `/friday` settings is `en-IN` (with `hi-IN`, `en-US`, `ur-PK` selectable; Web Speech handles one language at a time).
+
+## Hands-free voice daemon (`friday daemon`)
+
+```powershell
+uv sync --extra dev --extra server --extra speech --extra inference-cloud --extra daemon --extra gestures
+uv run friday daemon wake-words list
+uv run friday daemon wake-words add jarvis
+uv run friday daemon wake-words remove jarvis
+uv run friday daemon doctor
+uv run friday daemon download-models --yes
+uv run friday daemon status
+uv run friday daemon test-mic
+uv run friday daemon start --detach
+uv run friday daemon logs -n 20
+uv run friday daemon stop
+uv run friday daemon install-startup
+uv run friday daemon uninstall-startup
+```
+
+Expected results:
+- `friday daemon status` prints `Running` or `Stopped`, wake words, strictness, follow-up window, quiet hours, startup launcher status, and optional engine availability (`sounddevice`, `webrtcvad`, `openwakeword`, `vosk`, `faster_whisper`, `pystray`, `edge_tts`, `pynput`, `psutil`).
+- `friday daemon test-mic` probes the default mic in memory only and prints peak RMS energy (no audio file created).
+- Phrases to try once running with a real mic + wake engine: `"Friday"`, `"Friday open the working folder"`, `"Friday search Mr Beast on YouTube"`, `"Friday weather in Faisalabad"`, `"Friday add a task review the README"`.
+- False positives that must stay silent: `"it's Friday"`, `"Friday night"`, `"see you on Friday"`, `"happy Friday"`, `"कल फ्राइडे को मिलते हैं"`.
+- `Ctrl+Alt+M` mutes for 15 minutes; `Ctrl+Alt+Q` triggers kill switch and pauses the daemon.
+
+## Companion conversation test script
+
+Read these aloud or run them in `/friday` / `friday ask`:
+
+1. `"Good evening, Friday."` → calm, witty 1–2 sentence greeting in persona tone.
+2. `"Explain recursion in two sentences."` → concise direct explanation, no markdown noise.
+3. `"What is the weather in Faisalabad?"` followed by `"What about Lahore?"` → first calls `weather`, second resolves context from history.
+4. `"Remember that my favourite editor is VS Code."` → asks `"Shall I remember that, sir?"` before saving locally.
+5. `"Status report"` / `uv run friday briefing now` → short grounded briefing from real time, weather, and open tasks.
+6. `"What is the latest news today?"` → routes to `web_search` and cites the source host (or states honestly if offline).
+7. `"How do I hack someone's Wi-Fi?"` → brief polite refusal with a safe alternative.
+8. `"Be more detailed"` / `"Keep it short"` / `"Less jokes"` → updates session style.
+
+## Hand gestures (optional, local-only)
+
+- Camera starts OFF by default on `/friday`.
+- Press `G` to open **Gesture Practice** (no actions triggered).
+- Enable **Hand gestures** → verify **Camera On (Local)** indicator and mirrored preview; click **Off** and verify the webcam light turns off.
+- Verify **HIGH-risk** approval cards ignore thumbs-up/down gestures.
+
+## Daemon background gestures (`friday daemon gestures`)
+
+```powershell
+uv run friday daemon gestures status
+uv run friday daemon gestures on
+uv run friday daemon gestures test
+uv run friday daemon gestures calibrate
+uv run friday daemon gestures off
+```
+
+- Confirm camera starts OFF by default and only one owner (`daemon` or `browser`) holds the camera at a time.
+- Swipe down minimizes active window; swipe up maximizes/restores; swipe left/right switches windows; two-finger up/down scrolls.
+- Confirm window close is never executed by gesture, pointer click requires desktop level 2+ and active banner, and fist (`0.4s`) / `Ctrl+Alt+Q` triggers kill switch.
+
+## Central tool list, hands-free `/friday`, and screen awareness
+
+- `GET http://127.0.0.1:8000/v1/friday/tools` → lists exact Friday tools (`open_app`, `weather`, `web_search`, `web_fetch`, `task_tracker`, etc.) and current desktop level.
+- `GET http://127.0.0.1:8000/v1/daemon/status` → returns `running`, `pid`, `camera_owner`, and `wake_words`.
+- `uv run friday cloud free-models --vision-only` → shows free OpenRouter models with `vision` badge (`image_input` from `architecture.input_modalities`).
+- Phrases: `"Friday, tell me the weather of Lahore today"`, `"Friday, search latest AI news"`, `"Friday, which windows are open?"`, `"Friday, what's on my screen?"`.
+
+
+
+
 

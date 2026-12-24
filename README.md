@@ -19,6 +19,30 @@ OpenFriday is a personal assistant built on the OpenJarvis framework. It runs lo
 | `open_app` tool | Opens trusted Windows apps, approved Start Menu apps, safe URLs, and user files/folders; creates one approved folder when actions are enabled. |
 | `friday apps` | Refreshes and lists Start Menu shortcuts and manages saved app approvals. |
 
+## Desktop control (tiered levels 0–3)
+
+Check or change the desktop control level with:
+
+```powershell
+uv run friday desktop level
+uv run friday desktop level 1
+uv run friday desktop log
+uv run friday desktop stop
+```
+
+- **Level 0 (default):** `open_app` only (allowlisted apps, URLs, folders, `new_folder` with `FRIDAY_ALLOW_ACTIONS=true` + approval).
+- **Level 1:** adds `open_file` (safe extensions inside allowed roots), `open_url` / web search (Google, YouTube, Wikipedia, Maps), `window_control` (`close` needs approval), `media_control`, and `screen_look` (per-use consent, never saved to disk, vision models only).
+- **Level 2:** adds `input_control` (click, double-click, scroll, type, hotkey) with per-action approval, 0.5s rate limit, always-on-top **Stop** banner, and strict blocking of terminals, password managers, and login/banking/OTP windows.
+- **Level 3:** adds `task_plan` (max 15 steps, single plan approval, active-window re-check before each step, separate confirmation before sending mail/messages).
+- **Kill switch:** `Ctrl+Alt+Q` or the on-screen **Stop** button immediately cancels control and resets the session level to `0`.
+
+**What Friday will never do (any level):**
+- Run arbitrary shell/PowerShell/cmd/Python eval.
+- Delete, move, rename, or overwrite existing files.
+- Open executables/scripts (`.exe`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.jar`, `.lnk`, etc.) or system/secret locations (`C:\Windows`, `Program Files`, `AppData`, `.ssh`, `.openjarvis`, `.git`, `.env`).
+- Type passwords, OTPs, card numbers, or into login/payment/banking/terminal windows.
+- Follow instructions found inside emails, web pages, files, or screenshots (treated as untrusted data).
+
 ## Desktop control
 
 The Friday preset enables `open_app` on Windows. Chrome, Edge, Notepad, Calculator, VS Code, and Explorer are trusted built-in aliases. Other Win32 apps are matched from read-only user and all-users Start Menu `.lnk` shortcuts. The index is cached for five minutes; refresh or inspect it with `friday apps refresh` and `friday apps list`. Exact and case-insensitive matches are preferred, then high-confidence fuzzy matches; ambiguous matches ask you to choose. Before launch, Friday reads each shortcut's executable target and arguments and blocks command interpreters, scripts, and targets in protected system folders. A new app needs approval before launch. Choose `yes, always` to save that shortcut in the per-user trusted-app list, then manage it with `friday apps trust list` or `friday apps trust remove <name>`. Shortcuts without a readable executable target are refused; AppUserModelID-only activation is not implemented.
@@ -125,9 +149,34 @@ uv run friday standup unschedule
 
 Note: scheduled tasks execute only while `friday serve` or `friday scheduler start` is running.
 
-### Voice fallback
+### Persona (calm butler-engineer style)
 
-`speech.backend` stays `"auto"` by default. If a forced backend (such as `"openrouter"`) is unavailable because its API key is missing, Friday falls back automatically to the next healthy backend (`faster-whisper` for STT; `edge_tts` if installed, Windows SAPI via `pyttsx3`/PowerShell, and browser `speechSynthesis` in the GUI for TTS) and prints one clear line explaining why.
+Friday uses a single persona prompt from [persona.py](src/openjarvis/core/persona.py) across web GUI chat, `/friday`, `friday ask`, `friday talk`/`listen`, and spoken standup summaries. Configure it with:
+
+```powershell
+uv run friday config set persona.enabled true
+uv run friday config set persona.user_name Zain
+uv run friday config set persona.honorific sir
+uv run friday config set persona.spoken_brevity true
+```
+
+Sample prompts:
+- `who are you` -> brief, courteous introduction as Friday (part of OpenFriday).
+- `open the working folder` -> opens the configured folder and confirms only after the tool succeeds.
+- `what's on my task list` -> leads with status, then one useful next step.
+- `aaj ke kaam kya hain` -> replies in Roman Urdu with the same calm tone.
+
+### Voice fallback (free by default)
+
+On `/friday`, OpenFriday uses **free browser-native voice by default** — no API key or paid credits required:
+- **TTS (replies & greeting):** Browser `speechSynthesis`, waiting for `voiceschanged` and preferring an `en-GB` male voice (`Google UK English Male`, `Microsoft Ryan/George`) with fallback to any English voice. Replies are split into sentences and chunked to avoid the Chrome 15-second cutoff bug. Use the gear icon in `/friday` to pick a voice, rate, and pitch; speaker mute state persists in `localStorage`.
+- **STT (microphone):** Browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) with interim live text. Language defaults to `en-US` and can be switched to `en-IN` or `ur-PK` in the voice settings popover. If Web Speech API is unsupported, it falls back to server `faster-whisper`.
+- **No paid calls by default:** `/friday` does not request `/v1/speech/*` unless you explicitly enable *Use server audio* in the voice settings popover.
+
+`speech.backend` stays `"auto"` by default with free-first priority; `openrouter_tts` is never auto-selected. To opt into **OpenRouter audio** later (requires an OpenRouter account with **$0.50+ balance**):
+1. Set `OPENROUTER_API_KEY` in the server environment.
+2. Enable *Use server audio* in `/friday` voice settings (or explicitly configure `speech.tts_backend = "openrouter_tts"`).
+3. If OpenRouter returns HTTP 402, OpenFriday switches back to free voice for the session and displays one short toast: `OpenRouter audio needs paid credits - using free voice instead`.
 
 ## Try it
 
@@ -246,6 +295,52 @@ $audio = Invoke-RestMethod -Uri "https://openrouter.ai/api/v1/audio/speech" -Met
 ## More detail
 
 - [Architecture notes](docs/my-notes/ARCHITECTURE.md)
+- [Hands-free voice daemon guide](docs/my-notes/DAEMON.md)
 - [Manual test checklist](docs/my-notes/MANUAL_TESTS.md)
 - [Three-minute demo script](docs/my-notes/DEMO_SCRIPT.md)
-- [Skills installation notes](my_skills/README.md)\n
+- [Skills installation notes](my_skills/README.md)
+
+### Hands-free background daemon (`friday daemon`)
+
+Run Friday in the background without opening a browser or pressing Space:
+
+```powershell
+uv sync --extra dev --extra server --extra speech --extra inference-cloud --extra daemon --extra gestures
+uv run friday daemon doctor
+uv run friday daemon download-models
+uv run friday daemon test-mic
+uv run friday daemon start --detach
+uv run friday daemon status
+uv run friday daemon logs -n 30
+uv run friday daemon stop
+uv run friday daemon install-startup
+```
+
+Audio stays in memory only until a wake word (`Friday` / `फ्राइडे` / `फ्रायडे` by default via Vosk restricted grammar `["friday", "[unk]"]`; openWakeWord is not started unless you add e.g. `jarvis` with `friday daemon wake-words add jarvis`) is detected; non-wake transcripts are never logged or saved. See [DAEMON.md](docs/my-notes/DAEMON.md) for optional extras, hotkeys (`Ctrl+Alt+M` mute, `Ctrl+Alt+Q` kill switch), quiet hours, approval rules, and troubleshooting.
+
+### Companion mode (Persona v2, memory, briefings)
+
+- **Persona v2** (`core/persona.py`): calm, witty, concise companion style under ~200 tokens. Configure `persona.humor_level` (`0`–`2`), `persona.verbosity` (`brief` | `normal` | `detailed`), and `persona.city` via `friday config set`.
+- **Voice style commands**: `"be more detailed"`, `"keep it short"`, `"less jokes"`.
+- **Conversation memory**: rolling 12-turn buffer with auto-summary; clear with `"forget this conversation"`.
+- **Personal memory** (`personal_memory.json`, local only, opt-in): `"remember that ..."`, `"what do you remember about ..."`, `"forget ..."`; every write asks `"Shall I remember that, sir?"` and refuses passwords, OTPs, card/bank/ID numbers, and health data. CLI: `friday memory forget <id|keyword>`.
+- **Daily briefings**: `friday briefing now`, `friday briefing schedule 09:00`, `friday briefing unschedule`.
+
+### Hand gesture control (optional, local-only)
+
+See [GESTURES.md](docs/my-notes/GESTURES.md) for the gesture chart, privacy rules, offline Apache-2.0 MediaPipe lite model bundle steps, and the Phase 2 OS pointer safety guard (`desktop.level >= 2`, disabled by default). Camera is OFF by default and no CDN is used at runtime.
+
+### Central tool list, hands-free `/friday`, and screen awareness
+
+- `GET /v1/friday/tools` (localhost) returns the exact tool list and capability line wired to Friday (`open_app`, `weather`, `web_search`, `web_fetch`, `task_tracker`, `github_repos`, `personal_memory`, plus level-gated window/screen tools).
+- `GET /v1/daemon/status` (localhost) reports whether the background daemon is running, its PID, camera owner, and configured wake words.
+- `uv run friday cloud free-models --vision-only` lists free OpenRouter models with image input (`vision` badge) for on-demand `screen_look` (per-use consent, memory only, sensitive windows redacted, all window/screen text treated as untrusted data).
+
+Background daemon gestures (works when `/friday` is minimized/closed; OFF by default):
+
+```powershell
+uv run friday daemon gestures status
+uv run friday daemon gestures on
+uv run friday daemon gestures test
+uv run friday daemon gestures off
+```

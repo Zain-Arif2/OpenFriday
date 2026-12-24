@@ -7,8 +7,8 @@ from rich.console import Console
 from rich.table import Table
 
 from openjarvis.engine.openrouter_free_models import (
+    assert_free_model_id,
     get_free_models,
-    normalize_model_id,
     resolve_default_cloud_model,
     save_default_cloud_model,
 )
@@ -27,15 +27,23 @@ def cloud() -> None:
     help="Show only models that advertise tool-calling support.",
 )
 @click.option(
+    "--vision-only",
+    is_flag=True,
+    default=False,
+    help="Show only models that advertise image input (vision) support.",
+)
+@click.option(
     "--refresh",
     is_flag=True,
     default=False,
     help="Bypass the 6-hour cache and fetch the live model list.",
 )
-def free_models(tools_only: bool, refresh: bool) -> None:
+def free_models(tools_only: bool, vision_only: bool, refresh: bool) -> None:
     """List free OpenRouter models (no API key required)."""
     console = Console()
     models, source = get_free_models(refresh=refresh, tools_only=tools_only)
+    if vision_only:
+        models = [m for m in models if getattr(m, "image_input", False)]
     if not models:
         console.print("[dim]No matching free models found.[/dim]")
         return
@@ -44,10 +52,12 @@ def free_models(tools_only: bool, refresh: bool) -> None:
     table.add_column("ID", style="cyan")
     table.add_column("Context", justify="right")
     table.add_column("Tools")
+    table.add_column("Vision")
     for m in models:
         ctx = f"{m.context_length:,}" if m.context_length else "—"
         tools_str = "[green]yes[/green]" if m.tools else "[dim]no[/dim]"
-        table.add_row(m.id, ctx, tools_str)
+        vision_str = "[cyan]vision[/cyan]" if getattr(m, "image_input", False) else "[dim]no[/dim]"
+        table.add_row(m.id, ctx, tools_str, vision_str)
     console.print(table)
     if source == "fallback":
         console.print(
@@ -60,16 +70,13 @@ def free_models(tools_only: bool, refresh: bool) -> None:
 def use_model(model_id: str) -> None:
     """Validate and save a free OpenRouter model as the default cloud model."""
     console = Console()
-    normalized = normalize_model_id(model_id)
     models, _source = get_free_models()
-    valid_ids = {m.id for m in models}
-    if normalized != "openrouter/auto" and normalized not in valid_ids:
-        console.print(
-            f"[red]Invalid free model id: '{model_id}'.[/red] "
-            "Run 'friday cloud free-models' to see available IDs."
-        )
-        raise SystemExit(1)
-    saved = save_default_cloud_model(normalized)
+    try:
+        routed = assert_free_model_id(model_id, catalog=models)
+    except ValueError as exc:
+        console.print(f"[red]Invalid free model id: '{model_id}'.[/red] {exc}")
+        raise SystemExit(1) from None
+    saved = save_default_cloud_model(routed)
     console.print(f"[green]Default cloud model set to:[/green] {saved}")
 
 

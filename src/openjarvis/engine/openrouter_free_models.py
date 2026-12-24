@@ -19,11 +19,45 @@ logger = logging.getLogger(__name__)
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
-MAX_RATE_LIMIT_ROTATIONS = 3
+MAX_RATE_LIMIT_ROTATIONS = 2
 MAX_RETRY_AFTER_SECONDS = 10.0
+RATE_LIMIT_COOLDOWN_SECONDS = 120.0  # 2-minute in-memory cooldown per 429'd model
 RATE_LIMIT_EXHAUSTED_MESSAGE = (
     "free models are rate limited, wait a minute or add credits"
 )
+
+# In-memory map of normalized model id -> monotonic timestamp of last 429.
+_RATE_LIMIT_COOLDOWNS: dict[str, float] = {}
+
+
+def record_rate_limit(model_id: str, *, now: float | None = None) -> None:
+    """Record a 429 event for *model_id* so it is skipped for 2 minutes."""
+    norm = normalize_model_id(model_id)
+    if norm:
+        _RATE_LIMIT_COOLDOWNS[norm] = time.monotonic() if now is None else now
+
+
+def is_model_on_cooldown(
+    model_id: str,
+    *,
+    now: float | None = None,
+    cooldown_seconds: float = RATE_LIMIT_COOLDOWN_SECONDS,
+) -> bool:
+    """Return True if *model_id* hit 429 within the last *cooldown_seconds*."""
+    norm = normalize_model_id(model_id)
+    last = _RATE_LIMIT_COOLDOWNS.get(norm)
+    if last is None:
+        return False
+    ts = time.monotonic() if now is None else now
+    if (ts - last) >= cooldown_seconds:
+        _RATE_LIMIT_COOLDOWNS.pop(norm, None)
+        return False
+    return True
+
+
+def clear_rate_limit_cooldowns() -> None:
+    """Clear all in-memory 429 cooldown entries (useful in tests)."""
+    _RATE_LIMIT_COOLDOWNS.clear()
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +67,7 @@ class FreeModel:
     id: str
     context_length: int = 0
     tools: bool = False
+    image_input: bool = False
     name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,6 +113,52 @@ def normalize_model_id(model_id: str) -> str:
     return normalized.removeprefix("openrouter/")
 
 
+def to_openrouter_model_id(model_id: str) -> str:
+    """Single source of truth: convert any catalog/user id to ``openrouter/<id>``.
+
+    Always preserves ``:free`` suffixes and deduplicates ``openrouter/`` prefixes
+    so the multi-engine layer routes strictly to OpenRouter (never NVIDIA NIM,
+    Google, OpenAI, or Anthropic native endpoints).
+    """
+    raw = (model_id or "").strip()
+    if not raw:
+        raise ValueError("Model id must not be empty.")
+    while raw.startswith("openrouter/openrouter/"):
+        raw = raw.removeprefix("openrouter/")
+    if raw == "openrouter/auto":
+        return raw
+    bare = raw.removeprefix("openrouter/")
+    return f"openrouter/{bare}"
+
+
+def assert_free_model_id(
+    model_id: str,
+    catalog: list[FreeModel] | tuple[FreeModel, ...] | None = None,
+) -> str:
+    """Ensure ``model_id`` is a free OpenRouter model; return ``openrouter/<id>``.
+
+    Refuses any paid model id that neither ends with ``:free`` nor appears in
+    the explicit zero-price free catalog. When ``catalog`` is provided, the id
+    must also exist in that catalog (catching typos like ``does/not-exist:free``).
+    """
+    routed = to_openrouter_model_id(model_id)
+    if routed in {"openrouter/free", "openrouter/auto"}:
+        return routed
+    bare = routed.removeprefix("openrouter/")
+    pool = list(catalog) if catalog is not None else get_free_models()[0]
+    if any(m.id == bare for m in pool):
+        return routed
+    if not bare.endswith(":free"):
+        raise ValueError(
+            f"Refused non-free model '{model_id}'. Choose a ':free' model from "
+            "'friday cloud free-models'."
+        )
+    raise ValueError(
+        f"Model '{model_id}' is not in the free OpenRouter catalog. "
+        "Run 'friday cloud free-models' to see available IDs."
+    )
+
+
 def _is_zero_price(value: object) -> bool:
     if value is None:
         return False
@@ -114,6 +195,9 @@ def filter_free_models(payload: object) -> list[FreeModel]:
         seen.add(model_id)
         supported = item.get("supported_parameters")
         has_tools = isinstance(supported, list) and "tools" in supported
+        arch = item.get("architecture")
+        input_modalities = arch.get("input_modalities") if isinstance(arch, dict) else None
+        has_image = isinstance(input_modalities, list) and "image" in input_modalities
         ctx_raw = item.get("context_length", 0)
         try:
             ctx = int(ctx_raw) if ctx_raw is not None else 0
@@ -121,7 +205,13 @@ def filter_free_models(payload: object) -> list[FreeModel]:
             ctx = 0
         name = item.get("name") if isinstance(item.get("name"), str) else ""
         result.append(
-            FreeModel(id=model_id, context_length=ctx, tools=has_tools, name=name)
+            FreeModel(
+                id=model_id,
+                context_length=ctx,
+                tools=has_tools,
+                image_input=has_image,
+                name=name,
+            )
         )
     # Sort tool-capable models first, then larger context, then id.
     result.sort(key=lambda m: (not m.tools, -m.context_length, m.id))
@@ -216,34 +306,35 @@ def get_free_models(
 
 
 def save_default_cloud_model(model_id: str) -> str:
-    """Persist the chosen default cloud model id (never an API key)."""
-    normalized = normalize_model_id(model_id)
+    """Persist the chosen default cloud model id as ``openrouter/<id>``."""
+    routed = to_openrouter_model_id(model_id)
     path = _cloud_model_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(
-        json.dumps({"default_model": normalized}, indent=2) + "\n",
+        json.dumps({"default_model": routed}, indent=2) + "\n",
         encoding="utf-8",
     )
     tmp.replace(path)
-    return normalized
+    return routed
 
 
 def load_default_cloud_model() -> str:
-    """Read the persisted default cloud model id, or empty string if unset."""
+    """Read the persisted default cloud model id, normalized with ``openrouter/``."""
     path = _cloud_model_config_path()
     if not path.exists():
         return ""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         val = data.get("default_model", "") if isinstance(data, dict) else ""
-        return str(val).strip()
+        text = str(val).strip()
+        return to_openrouter_model_id(text) if text else ""
     except (OSError, ValueError, TypeError):
         return ""
 
 
 def resolve_default_cloud_model() -> tuple[str, str]:
-    """Return ``(model_id, source)`` for the active default cloud model.
+    """Return ``(routed_model_id, source)`` for the active default cloud model.
 
     Precedence:
       1. ``FRIDAY_CLOUD_MODEL`` environment variable
@@ -252,13 +343,13 @@ def resolve_default_cloud_model() -> tuple[str, str]:
     """
     env_model = os.environ.get("FRIDAY_CLOUD_MODEL", "").strip()
     if env_model:
-        return env_model, "FRIDAY_CLOUD_MODEL"
+        return to_openrouter_model_id(env_model), "FRIDAY_CLOUD_MODEL"
     saved = load_default_cloud_model()
     if saved:
         return saved, "config"
     models, source = get_free_models(tools_only=True)
     if models:
-        return models[0].id, f"default free model ({source})"
+        return to_openrouter_model_id(models[0].id), f"default free model ({source})"
     return "", "none"
 
 
@@ -309,6 +400,19 @@ def call_with_rate_limit_rotation(
         pool = [normalize_model_id(m) for m in candidate_models if m.strip()]
 
     tried: list[str] = [current]
+    # If the initial model is already on 429 cooldown, skip straight to a healthy candidate.
+    if is_model_on_cooldown(current):
+        replacement = next(
+            (m for m in pool if m not in tried and not is_model_on_cooldown(m)),
+            None,
+        )
+        if replacement is not None:
+            previous = current
+            current = replacement
+            tried.append(current)
+            if on_switch is not None:
+                on_switch(previous, current)
+
     rotations = 0
     while True:
         try:
@@ -316,12 +420,16 @@ def call_with_rate_limit_rotation(
         except Exception as exc:
             if not is_rate_limit_error(exc):
                 raise
+            record_rate_limit(current)
             if rotations >= max_rotations:
                 raise RuntimeError(RATE_LIMIT_EXHAUSTED_MESSAGE) from None
             delay = parse_retry_after(exc)
             if delay > 0:
                 sleep_fn(delay)
-            next_model = next((m for m in pool if m not in tried), None)
+            next_model = next(
+                (m for m in pool if m not in tried and not is_model_on_cooldown(m)),
+                None,
+            )
             if next_model is None:
                 raise RuntimeError(RATE_LIMIT_EXHAUSTED_MESSAGE) from None
             rotations += 1
@@ -338,15 +446,21 @@ __all__ = [
     "FreeModel",
     "MAX_RATE_LIMIT_ROTATIONS",
     "OPENROUTER_MODELS_URL",
+    "RATE_LIMIT_COOLDOWN_SECONDS",
     "RATE_LIMIT_EXHAUSTED_MESSAGE",
+    "assert_free_model_id",
     "call_with_rate_limit_rotation",
+    "clear_rate_limit_cooldowns",
     "filter_free_models",
     "get_free_models",
+    "is_model_on_cooldown",
     "is_rate_limit_error",
     "load_default_cloud_model",
     "normalize_model_id",
     "parse_retry_after",
+    "record_rate_limit",
     "resolve_default_cloud_model",
     "save_default_cloud_model",
+    "to_openrouter_model_id",
 ]
 

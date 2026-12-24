@@ -1485,11 +1485,222 @@ async def _reload_cloud_engine(request: Request):
     return {"status": "ok", "message": "Cloud engine reloaded"}
 
 
+@router.get("/v1/system/stats")
+async def system_stats():
+    """Return lightweight CPU/RAM/disk percentages using psutil if installed.
+
+    Returns nulls gracefully when psutil is unavailable. Never exposes process
+    lists or file paths.
+    """
+    try:
+        import psutil
+    except ImportError:
+        return {"cpu_percent": None, "ram_percent": None, "disk_percent": None}
+
+    try:
+        cpu = psutil.cpu_percent(interval=None)
+    except Exception:
+        cpu = None
+    try:
+        ram = psutil.virtual_memory().percent
+    except Exception:
+        ram = None
+    try:
+        disk = psutil.disk_usage("/").percent
+    except Exception:
+        disk = None
+    return {"cpu_percent": cpu, "ram_percent": ram, "disk_percent": disk}
+
+
+@router.get("/v1/tasks/summary")
+async def tasks_summary(limit: int = 3):
+    """Return the top N open personal tasks (read-only) reusing TaskTrackerTool."""
+    from openjarvis.tools.task_tracker import TaskTrackerTool
+
+    tool = TaskTrackerTool()
+    res = tool.execute(action="list")
+    if not res.success or not res.content or res.content.strip() == "No open tasks.":
+        return {"tasks": []}
+    lines = [line.strip() for line in res.content.splitlines() if line.strip()]
+    cap = max(1, min(10, limit))
+    return {"tasks": lines[:cap]}
+
+
+@router.get("/v1/desktop/level")
+async def desktop_get_level():
+    """Return the effective desktop control level and kill-switch state."""
+    from openjarvis.core.config import load_config
+    from openjarvis.tools._desktop_policy import (
+        get_effective_desktop_level,
+        is_kill_switch_active,
+    )
+
+    cfg = load_config()
+    return {
+        "level": get_effective_desktop_level(cfg),
+        "kill_switch": is_kill_switch_active(),
+    }
+
+
+@router.post("/v1/desktop/level")
+async def desktop_set_level(request: Request):
+    """Set the in-session desktop control level (0-3)."""
+    from openjarvis.tools._desktop_policy import set_session_desktop_level
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON request") from None
+    level = body.get("level") if isinstance(body, dict) else None
+    if isinstance(level, bool) or level not in {0, 1, 2, 3}:
+        raise HTTPException(status_code=400, detail="level must be 0, 1, 2, or 3")
+    set_session_desktop_level(int(level))
+    return {"level": int(level), "kill_switch": False}
+
+
+@router.post("/v1/desktop/stop")
+async def desktop_stop():
+    """Activate the kill switch and immediately drop level to 0."""
+    from openjarvis.tools._desktop_policy import (
+        log_desktop_action,
+        trigger_kill_switch,
+    )
+
+    trigger_kill_switch()
+    log_desktop_action("kill_switch", "stop", approved=True, status="stopped")
+    return {"level": 0, "kill_switch": True}
+
+
+@router.get("/v1/desktop/log")
+async def desktop_audit_log(limit: int = 20):
+    """Return recent sanitized entries from the desktop audit log."""
+    from openjarvis.tools._desktop_policy import read_desktop_audit_log
+
+    return {"entries": read_desktop_audit_log(limit=max(1, min(100, limit)))}
+
+
+@router.get("/v1/friday/tools")
+async def friday_tools():
+    """Return the exact tool list and capability line wired to the Friday agent."""
+    from openjarvis.core.config import load_config
+    from openjarvis.core.friday_tools import (
+        friday_capability_prompt,
+        get_friday_tool_names,
+    )
+    from openjarvis.tools._desktop_policy import get_effective_desktop_level
+
+    cfg = load_config()
+    level = get_effective_desktop_level(cfg)
+    tools = list(get_friday_tool_names(level))
+    return {
+        "desktop_level": level,
+        "tools": tools,
+        "capability_line": friday_capability_prompt(level),
+    }
+
+
+@router.get("/v1/daemon/status")
+async def daemon_status_endpoint():
+    """Return local background voice/gesture daemon status (localhost only)."""
+    import time
+
+    from openjarvis.core.config import load_config
+    from openjarvis.core.utils import process_alive
+    from openjarvis.daemon.gestures import get_camera_owner
+    from openjarvis.daemon.pipeline import daemon_pid_path
+    from openjarvis.daemon.runtime import read_daemon_state
+    from openjarvis.daemon.wake_word import detector_for_wake_word, parse_wake_words
+
+    pid_path = daemon_pid_path()
+    pid = None
+    running = False
+    if pid_path.exists():
+        try:
+            candidate = int(pid_path.read_text(encoding="utf-8").strip())
+            if candidate > 0 and process_alive(candidate):
+                pid = candidate
+                running = True
+        except (OSError, ValueError):
+            pass
+
+    state = read_daemon_state()
+    cfg = load_config()
+    wake_words = list(parse_wake_words(getattr(cfg.daemon, "wake_words", "friday")))
+    started_at = float(state.get("started_at") or 0.0) if running else 0.0
+    uptime_seconds = max(0, int(time.time() - started_at)) if started_at > 0 else 0
+    return {
+        "running": running,
+        "pid": pid,
+        "uptime_seconds": uptime_seconds,
+        "voice_state": state.get("voice_state", "listening" if running else "paused"),
+        "gestures_enabled": bool(state.get("gestures_enabled", False)) if running else False,
+        "camera_owner": state.get("camera_owner") or get_camera_owner() or "none",
+        "wake_words": wake_words,
+        "detectors": {w: detector_for_wake_word(w) for w in wake_words},
+        "ram_mb": state.get("ram_mb"),
+    }
+
+
+@router.post("/v1/daemon/control")
+async def daemon_control_endpoint(request: Request):
+    """Apply runtime control actions to the unified background daemon state."""
+    from openjarvis.daemon.runtime import read_daemon_state, write_daemon_state
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON request") from None
+
+    action = str(body.get("action", "") if isinstance(body, dict) else "").strip().lower()
+    state = read_daemon_state()
+
+    if action == "voice_on":
+        state["voice_state"] = "listening"
+    elif action == "voice_off":
+        state["voice_state"] = "paused"
+    elif action == "gestures_on":
+        owner = state.get("camera_owner") or "none"
+        if owner in {"browser", "page"}:
+            return {
+                "ok": False,
+                "message": "Camera is busy (held by page). Disable page gestures first.",
+                "state": state,
+            }
+        state["gestures_enabled"] = True
+        state["camera_owner"] = "daemon"
+    elif action == "gestures_off":
+        state["gestures_enabled"] = False
+        if state.get("camera_owner") == "daemon":
+            state["camera_owner"] = "none"
+    elif action == "pause_all":
+        state["voice_state"] = "paused"
+        state["gestures_enabled"] = False
+        if state.get("camera_owner") == "daemon":
+            state["camera_owner"] = "none"
+    elif action in {"page_camera_acquire", "page_camera_release"}:
+        owner = state.get("camera_owner") or "none"
+        if action == "page_camera_acquire":
+            if owner == "daemon":
+                return {
+                    "ok": False,
+                    "message": "Camera is held by Background Friday. Disable daemon gestures first.",
+                    "state": state,
+                }
+            state["camera_owner"] = "page"
+        elif owner in {"browser", "page"}:
+            state["camera_owner"] = "none"
+    else:
+        raise HTTPException(status_code=400, detail=f"Unknown daemon action: {action}")
+
+    write_daemon_state(state)
+    return {"ok": True, "action": action, "state": state}
+
+
 @router.post("/v1/friday/command")
 async def friday_command(request: Request):
     """Execute a fast deterministic English/Roman Urdu command using real tools.
 
-    Only ``open_app`` and ``task_tracker`` are allowed here. Unmatched text
+    Enforces desktop level gates (0-3) and approval callbacks. Unmatched text
     returns ``{"matched": false}`` so the caller falls through to the LLM agent.
     """
     import os
@@ -1506,64 +1717,120 @@ async def friday_command(request: Request):
 
     from openjarvis.core.config import load_config
     from openjarvis.core.persona import persona_settings
-    from openjarvis.tools.intent_router import format_tool_outcome, route_intent
+    from openjarvis.tools._desktop_policy import (
+        check_level,
+        get_effective_desktop_level,
+    )
+    from openjarvis.tools.intent_router import format_multi_outcome, route_intents
+    from openjarvis.tools.media_control import MediaControlTool
     from openjarvis.tools.open_app import OpenAppTool
+    from openjarvis.tools.open_file import OpenFileTool
+    from openjarvis.tools.open_meteo_weather import OpenMeteoWeatherTool
+    from openjarvis.tools.open_url import OpenUrlTool
     from openjarvis.tools.task_tracker import TaskTrackerTool
+    from openjarvis.tools.window_control import WindowControlTool
 
     cfg = load_config()
+    level = get_effective_desktop_level(cfg)
     _enabled, _user_name, honorific, _brevity = persona_settings(cfg)
+    city = str(getattr(getattr(cfg, "persona", None), "city", "") or "")
     desktop = getattr(cfg, "desktop", None)
     folder_aliases = getattr(desktop, "folder_aliases", None) if desktop else None
 
-    intent = route_intent(text, folder_aliases=folder_aliases)
-    if intent is None:
+    intents = route_intents(text, folder_aliases=folder_aliases, city=city)
+    if not intents:
         return {"matched": False}
 
-    if intent.requires_approval and not approved:
-        target = str(intent.arguments.get("target", ""))
-        return {
-            "matched": True,
-            "needs_approval": True,
-            "approval_prompt": intent.approval_prompt,
-            "tool_name": intent.tool_name,
-            "arguments": intent.arguments,
-            "action_log": f"{intent.tool_name} -> {target}: awaiting approval",
-        }
+    outcomes: list[tuple[Any, bool, str]] = []
+    for intent in intents:
+        level_err = check_level(intent.min_level, level)
+        if level_err:
+            outcomes.append((intent, False, level_err))
+            break
 
-    if intent.tool_name == "open_app":
-        allow_actions = bool(
-            getattr(desktop, "allow_actions", False)
-            or os.environ.get("FRIDAY_ALLOW_ACTIONS", "").strip().lower()
-            in {"1", "true", "yes"}
-        )
-        tool = OpenAppTool(
-            allowed_dirs=getattr(desktop, "allowed_dirs", None),
-            desktop_level=getattr(desktop, "level", 1),
-            allow_actions=allow_actions,
-            approval_callback=(lambda _p: approved),
-            recent_items=getattr(desktop, "recent_items", None),
-            folder_aliases=folder_aliases,
-        )
-        result = tool.execute(**intent.arguments)
-    elif intent.tool_name == "task_tracker":
-        result = TaskTrackerTool().execute(**intent.arguments)
-    else:
+        if intent.requires_approval and not approved:
+            target = str(
+                intent.arguments.get("target") or intent.arguments.get("title") or ""
+            )
+            return {
+                "matched": True,
+                "needs_approval": True,
+                "approval_prompt": intent.approval_prompt,
+                "tool_name": intent.tool_name,
+                "arguments": intent.arguments,
+                "action_log": f"{intent.tool_name} -> {target}: awaiting approval",
+                "level": level,
+            }
+
+        if intent.tool_name == "open_app":
+            from openjarvis.tools._desktop_policy import is_kill_switch_active
+
+            allow_actions = bool(
+                getattr(desktop, "allow_actions", False)
+                or os.environ.get("FRIDAY_ALLOW_ACTIONS", "").strip().lower()
+                in {"1", "true", "yes"}
+            )
+            open_app_level = 0 if is_kill_switch_active() else max(1, level)
+            tool = OpenAppTool(
+                allowed_dirs=getattr(desktop, "allowed_dirs", None),
+                desktop_level=open_app_level,
+                allow_actions=allow_actions,
+                approval_callback=(lambda _p: approved),
+                recent_items=getattr(desktop, "recent_items", None),
+                folder_aliases=folder_aliases,
+            )
+            result = tool.execute(**intent.arguments)
+        elif intent.tool_name == "open_file":
+            result = OpenFileTool(desktop_level=level).execute(**intent.arguments)
+        elif intent.tool_name == "open_url":
+            result = OpenUrlTool(desktop_level=level).execute(**intent.arguments)
+        elif intent.tool_name == "media_control":
+            result = MediaControlTool(desktop_level=level).execute(**intent.arguments)
+        elif intent.tool_name == "window_control":
+            result = WindowControlTool(
+                desktop_level=level,
+                approval_callback=(lambda _p: approved),
+            ).execute(**intent.arguments)
+        elif intent.tool_name == "task_tracker":
+            result = TaskTrackerTool().execute(**intent.arguments)
+        elif intent.tool_name == "weather":
+            result = OpenMeteoWeatherTool(
+                default_city=city, honorific=honorific
+            ).execute(**intent.arguments)
+        elif intent.tool_name == "clarify":
+            prompt = str(intent.arguments.get("prompt", "What would you like me to open, sir?"))
+            return {
+                "matched": True,
+                "needs_approval": False,
+                "success": True,
+                "tool_name": "clarify",
+                "reply": prompt,
+                "content": prompt,
+                "action_log": "router -> awaiting target",
+                "action_logs": ["router -> awaiting target"],
+                "level": level,
+            }
+        else:
+            continue
+
+        outcomes.append((intent, bool(result.success), str(result.content or "")))
+        if not result.success:
+            break
+
+    if not outcomes:
         return {"matched": False}
 
-    reply, action_log = format_tool_outcome(
-        intent,
-        success=bool(result.success),
-        content=str(result.content or ""),
-        honorific=honorific,
-    )
+    reply, logs = format_multi_outcome(outcomes, honorific=honorific)
     return {
         "matched": True,
         "needs_approval": False,
-        "success": bool(result.success),
-        "tool_name": intent.tool_name,
+        "success": all(ok for _i, ok, _c in outcomes),
+        "tool_name": outcomes[0][0].tool_name,
         "reply": reply,
-        "content": str(result.content or ""),
-        "action_log": action_log,
+        "content": "\n".join(c for _i, _ok, c in outcomes),
+        "action_log": " | ".join(logs),
+        "action_logs": logs,
+        "level": level,
     }
 
 
@@ -1573,12 +1840,18 @@ async def cloud_free_models(
     refresh: bool = False,
 ):
     """Return the cached/live list of free OpenRouter models (no key required)."""
-    from openjarvis.engine.openrouter_free_models import get_free_models
+    from openjarvis.engine.openrouter_free_models import (
+        get_free_models,
+        to_openrouter_model_id,
+    )
 
     models, source = get_free_models(refresh=refresh, tools_only=tools_only)
     return {
         "source": source,
-        "models": [m.to_dict() for m in models],
+        "models": [
+            {**m.to_dict(), "routed_id": to_openrouter_model_id(m.id)}
+            for m in models
+        ],
     }
 
 
