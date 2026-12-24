@@ -1638,6 +1638,8 @@ async def daemon_status_endpoint():
         "wake_words": wake_words,
         "detectors": {w: detector_for_wake_word(w) for w in wake_words},
         "ram_mb": state.get("ram_mb"),
+        "last_caption": state.get("last_caption", ""),
+        "last_reply": state.get("last_reply", ""),
     }
 
 
@@ -1694,6 +1696,100 @@ async def daemon_control_endpoint(request: Request):
 
     write_daemon_state(state)
     return {"ok": True, "action": action, "state": state}
+
+
+@router.post("/v1/friday/agent")
+async def friday_agent_endpoint(request: Request):
+    """Unified general look -> act -> check -> next agent endpoint for /friday & daemon."""
+    from openjarvis.agents.general_pc_agent import (
+        GeneralPCAgentLoop,
+        is_single_clear_command,
+        requires_high_risk_confirmation,
+    )
+    from openjarvis.tools._desktop_policy import get_effective_desktop_level
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON request") from None
+
+    goal = str(body.get("text", "") if isinstance(body, dict) else "").strip()
+    plan_approved = bool(body.get("plan_approved", False) if isinstance(body, dict) else False)
+    high_risk_confirmed = bool(
+        body.get("high_risk_confirmed", False) if isinstance(body, dict) else False
+    )
+    if not goal:
+        raise HTTPException(status_code=400, detail="Field 'text' is required")
+
+    from openjarvis.core.config import load_config
+
+    level = get_effective_desktop_level(load_config())
+
+    if requires_high_risk_confirmation(goal) and not high_risk_confirmed:
+        return {
+            "ok": False,
+            "needs_approval": True,
+            "approval_kind": "high_risk",
+            "reply": f"Separate confirmation required before: '{goal}'.",
+            "level": level,
+            "trace": [],
+        }
+
+    if not is_single_clear_command(goal) and not plan_approved:
+        return {
+            "ok": False,
+            "needs_approval": True,
+            "approval_kind": "plan",
+            "reply": f"Multi-step plan requires approval before running: '{goal}'.",
+            "level": level,
+            "trace": [],
+        }
+
+    # For single clear commands, reuse the existing fast-path handler first.
+    if is_single_clear_command(goal):
+        cmd_res = await friday_command(request)
+        if isinstance(cmd_res, dict) and cmd_res.get("matched"):
+            return {
+                "ok": bool(cmd_res.get("success", False)),
+                "reply": str(cmd_res.get("reply") or cmd_res.get("content") or ""),
+                "needs_approval": bool(cmd_res.get("needs_approval", False)),
+                "level": level,
+                "trace": [],
+            }
+
+    from openjarvis.tools.friday_registered_tools import ActiveWindowTool
+
+    def _exec_registered(tool_name: str, args: dict[str, Any]) -> tuple[bool, str]:
+        import openjarvis.tools  # noqa: F401
+        from openjarvis.core.registry import ToolRegistry
+
+        if not ToolRegistry.contains(tool_name):
+            return False, f"Tool '{tool_name}' is not registered."
+        tool = ToolRegistry.create(tool_name)
+        res = tool.execute(**args)
+        return bool(res.success), str(res.content or "")
+
+    loop = GeneralPCAgentLoop(
+        execute_tool=_exec_registered,
+        look_fn=lambda: (
+            True,
+            str(ActiveWindowTool(desktop_level=max(1, level)).execute().content or ""),
+        ),
+    )
+    out = loop.run(
+        goal,
+        plan_approved=plan_approved,
+        high_risk_confirmed=high_risk_confirmed,
+    )
+    return {
+        "ok": out.ok,
+        "reply": out.reply,
+        "steps_run": out.steps_run,
+        "needs_approval": out.needs_approval,
+        "approval_kind": out.approval_kind,
+        "level": level,
+        "trace": out.trace,
+    }
 
 
 @router.post("/v1/friday/command")
@@ -1797,6 +1893,29 @@ async def friday_command(request: Request):
             result = OpenMeteoWeatherTool(
                 default_city=city, honorific=honorific
             ).execute(**intent.arguments)
+        elif intent.tool_name == "window_list":
+            from openjarvis.tools.friday_registered_tools import WindowListTool
+
+            result = WindowListTool(desktop_level=level).execute()
+        elif intent.tool_name == "active_window":
+            from openjarvis.tools.friday_registered_tools import ActiveWindowTool
+
+            result = ActiveWindowTool(desktop_level=level).execute()
+        elif intent.tool_name == "screen_look":
+            from openjarvis.tools.window_awareness import describe_screen_with_consent
+
+            res_sl = describe_screen_with_consent(
+                scope=str(intent.arguments.get("scope", "active_window")),
+                desktop_level=level,
+                voice_approved=approved,
+                card_approved=approved,
+            )
+            from openjarvis.core.types import ToolResult
+
+            result = ToolResult(
+                success=bool(res_sl.get("ok")),
+                content=str(res_sl.get("description") or res_sl.get("note") or res_sl.get("reason") or ""),
+            )
         elif intent.tool_name == "clarify":
             prompt = str(intent.arguments.get("prompt", "What would you like me to open, sir?"))
             return {

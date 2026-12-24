@@ -26,9 +26,16 @@ LEVEL_1_TOOLS: tuple[str, ...] = (
     "window_list",
     "active_window",
     "screen_look",
+    "ui_read",
+    "scroll",
 )
 
-LEVEL_2_TOOLS: tuple[str, ...] = ("input_control",)
+LEVEL_2_TOOLS: tuple[str, ...] = (
+    "input_control",
+    "ui_click",
+    "ui_type",
+    "hotkey",
+)
 LEVEL_3_TOOLS: tuple[str, ...] = ("task_plan",)
 
 
