@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -23,9 +24,12 @@ from openjarvis.daemon.pipeline import (
     SingleInstanceLock,
     VoiceDaemonController,
     check_resource_guard,
+    compute_vad_threshold,
+    create_vosk_wake_detector,
     daemon_pid_path,
     detect_optional_engines,
     read_daemon_logs,
+    resolve_input_device_info,
     write_daemon_log,
 )
 from openjarvis.daemon.tray import build_tray_icon, register_global_hotkeys
@@ -189,7 +193,20 @@ def daemon_start(detach: bool, port: int) -> None:
     )
     stop_event = threading.Event()
     ring = MemoryRingBuffer(max_frames=120)
-    vad = EnergyVADGate(threshold=max(0.005, 0.03 * (1.0 - min(0.8, max(0.0, cfg.sensitivity)))))
+    frame_queue: queue.Queue[bytes] = queue.Queue(maxsize=200)
+    vad_threshold = compute_vad_threshold(cfg.sensitivity)
+    vad = EnergyVADGate(threshold=vad_threshold)
+
+    vosk_detector = None
+    vosk_info = ""
+    if wake_info == "vosk":
+        vosk_detector, vosk_info = create_vosk_wake_detector(wake_words, sample_rate=SAMPLE_RATE)
+        if vosk_detector is None:
+            console.print(f"[red]Vosk wake detector failed to initialize:[/red] {vosk_info}")
+            console.print("Run [bold]uv run friday daemon doctor[/bold] to diagnose.")
+            _remove_pid()
+            lock.release()
+            raise SystemExit(1)
 
     def _toggle_pause() -> None:
         if controller.paused:
@@ -224,23 +241,37 @@ def daemon_start(detach: bool, port: int) -> None:
         write_daemon_log("Optional 'pystray' not installed; running without tray icon.")
 
     stream = None
+    device_desc = "none"
     if engines.get("sounddevice"):
         try:
             import sounddevice as sd
+
+            device_arg, device_idx, device_name = resolve_input_device_info(sd, cfg.input_device)
+            device_desc = f"[{device_idx}] {device_name}"
 
             def _audio_cb(indata, _frames, _time_info, _status) -> None:
                 if not controller.is_muted():
                     pcm = bytes(indata)
                     ring.push(pcm)
-                    vad.process(pcm)
+                    try:
+                        frame_queue.put_nowait(pcm)
+                    except queue.Full:
+                        # Drop oldest frame in memory rather than stalling audio callback.
+                        try:
+                            frame_queue.get_nowait()
+                        except queue.Empty:
+                            pass
+                        try:
+                            frame_queue.put_nowait(pcm)
+                        except queue.Full:
+                            pass
 
-            device = int(cfg.input_device) if str(cfg.input_device).strip().isdigit() else None
             stream = sd.RawInputStream(
                 samplerate=SAMPLE_RATE,
                 blocksize=FRAME_SAMPLES,
                 channels=CHANNELS,
                 dtype="int16",
-                device=device,
+                device=device_arg,
                 callback=_audio_cb,
             )
             stream.start()
@@ -253,6 +284,10 @@ def daemon_start(detach: bool, port: int) -> None:
 
     state_label = "paused" if controller.paused else f"listening for wake word ({wake_info})"
     console.print(f"[green]OpenFriday voice daemon active ({state_label}, PID {os.getpid()}).[/green]")
+    console.print(
+        f"[dim]Input: {device_desc} | {SAMPLE_RATE} Hz mono int16 | "
+        f"VAD threshold: {vad_threshold:.4f} | {vosk_info or wake_info}[/dim]"
+    )
     console.print("[dim]Running in foreground (use --detach to free this terminal). Press Ctrl+C to stop.[/dim]")
     console.print("[dim]Audio stays in memory only until wake word.[/dim]")
     write_daemon_log(f"Voice daemon loop started ({state_label}, PID {os.getpid()}).")
@@ -260,13 +295,40 @@ def daemon_start(detach: bool, port: int) -> None:
     last_guard_check = 0.0
     try:
         while not stop_event.is_set():
+            try:
+                pcm = frame_queue.get(timeout=0.1)
+            except queue.Empty:
+                pcm = b""
+
+            if pcm and not controller.is_muted():
+                vad_state = vad.process(pcm)
+                if vosk_detector is not None and vad_state in ("speech", "segment_end"):
+                    v_res = vosk_detector.process_frame(pcm)
+                    if v_res is None and vad_state == "segment_end":
+                        v_res = vosk_detector.finalize()
+                    if v_res is not None and v_res.raw_text != "[unk]":
+                        outcome = controller.handle_transcript(v_res.raw_text)
+                        action = outcome.get("action")
+                        if action == "wake_prompt":
+                            console.print(f"[green]Wake word detected ({v_res.source})![/green] {outcome.get('reply', 'Yes, sir?')}")
+                            write_daemon_log(f"Wake word triggered ({v_res.source}).")
+                        elif action == "command":
+                            cmd_text = str(outcome.get("command", ""))
+                            console.print(f"[green]Wake command ({v_res.source}):[/green] {cmd_text}")
+                            write_daemon_log("Wake command received.")
+                        elif action == "sleep":
+                            console.print("[yellow]Going to sleep (paused).[/yellow]")
+                        elif action == "interrupt":
+                            console.print("[yellow]Speech interrupted.[/yellow]")
+                    if vad_state == "segment_end":
+                        vosk_detector.reset()
+
             now = time.monotonic()
             if now - last_guard_check >= 30.0:
                 warning = check_resource_guard()
                 if warning:
                     write_daemon_log(warning, level="WARN")
                 last_guard_check = now
-            time.sleep(0.25)
     except KeyboardInterrupt:
         pass
     finally:
@@ -396,6 +458,119 @@ def daemon_test_mic(seconds: float) -> None:
         raise SystemExit(1)
 
 
+@voice_daemon.command("listen-debug")
+@click.option(
+    "--seconds",
+    type=float,
+    default=0.0,
+    show_default=True,
+    help="Optional duration in seconds (0 = run until Ctrl+C).",
+)
+@click.option(
+    "--device",
+    type=str,
+    default="",
+    help="Optional input device index override (default: configured/system default).",
+)
+def daemon_listen_debug(seconds: float, device: str) -> None:
+    """Live on-screen mic, VAD, Vosk, and wake-word diagnostics (never saved to disk)."""
+    from openjarvis.daemon.wake_word import match_wake_word
+
+    engines = detect_optional_engines()
+    if not engines.get("sounddevice"):
+        console.print("[yellow]sounddevice is not installed. Run: uv sync --extra speech[/yellow]")
+        raise SystemExit(1)
+
+    cfg = load_config().daemon
+    wake_words = _parse_wake_words(cfg.wake_words)
+    vad_threshold = compute_vad_threshold(cfg.sensitivity)
+    vad = EnergyVADGate(threshold=vad_threshold)
+
+    vosk_detector, vosk_info = create_vosk_wake_detector(wake_words, sample_rate=SAMPLE_RATE)
+    if vosk_detector is None:
+        console.print(f"[yellow]Vosk unavailable: {vosk_info} (showing mic/VAD only).[/yellow]")
+
+    import sounddevice as sd
+
+    selected = device.strip() or cfg.input_device
+    device_arg, device_idx, device_name = resolve_input_device_info(sd, selected)
+    console.print(
+        f"[bold]listen-debug[/bold] — on screen only (nothing saved to disk)"
+    )
+    console.print(
+        f"Device: [{device_idx}] {device_name} | {SAMPLE_RATE} Hz mono int16 | "
+        f"VAD threshold: {vad_threshold:.4f} (sensitivity={cfg.sensitivity})"
+    )
+    console.print(f"Wake words: {', '.join(wake_words)} | strictness: {cfg.wake_strictness}")
+    if vosk_detector is not None:
+        console.print(f"Recognizer: {vosk_info}")
+    console.print("[dim]Speak 'Friday' to test. Press Ctrl+C to stop.[/dim]")
+
+    frame_queue: queue.Queue[bytes] = queue.Queue(maxsize=200)
+
+    def _cb(indata, _frames, _time_info, status) -> None:
+        if status:
+            return
+        try:
+            frame_queue.put_nowait(bytes(indata))
+        except queue.Full:
+            pass
+
+    deadline = (time.monotonic() + float(seconds)) if seconds and seconds > 0 else None
+    last_meter_ts = 0.0
+    try:
+        with sd.RawInputStream(
+            samplerate=SAMPLE_RATE,
+            blocksize=FRAME_SAMPLES,
+            channels=CHANNELS,
+            dtype="int16",
+            device=device_arg,
+            callback=_cb,
+        ):
+            while deadline is None or time.monotonic() < deadline:
+                try:
+                    pcm = frame_queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                rms = EnergyVADGate.rms_energy(pcm)
+                peak = EnergyVADGate.peak_energy(pcm)
+                vad_state = vad.process(pcm)
+
+                now = time.monotonic()
+                if vad_state == "speech" or (now - last_meter_ts) >= 0.4:
+                    bar_len = min(20, int(peak * 40))
+                    bar = "#" * bar_len + "." * (20 - bar_len)
+                    console.print(
+                        f"level [{bar}] rms={rms:.4f} peak={peak:.4f} vad={vad_state}",
+                        markup=False,
+                    )
+                    last_meter_ts = now
+
+                if vosk_detector is not None and vad_state in ("speech", "segment_end"):
+                    v_res = vosk_detector.process_frame(pcm)
+                    if v_res is None and vad_state == "segment_end":
+                        v_res = vosk_detector.finalize()
+                    if v_res is not None:
+                        match = match_wake_word(
+                            v_res.raw_text,
+                            wake_words=wake_words,
+                            strictness=cfg.wake_strictness,  # type: ignore[arg-type]
+                        )
+                        status_word = "MATCH" if match.triggered else "NO MATCH"
+                        console.print(
+                            f"  vosk[{v_res.source}]={v_res.raw_text!r} -> {status_word} "
+                            f"(reason={match.reason}, wake_only={match.wake_only})",
+                            markup=False,
+                        )
+                    if vad_state == "segment_end":
+                        vosk_detector.reset()
+    except KeyboardInterrupt:
+        pass
+    except Exception as exc:
+        console.print(f"[red]listen-debug failed:[/red] {exc}")
+        raise SystemExit(1)
+
+
 @voice_daemon.command("install-startup")
 def daemon_install_startup() -> None:
     """Install a per-user Windows Startup launcher (no admin rights needed)."""
@@ -483,7 +658,7 @@ def daemon_download_models(yes: bool) -> None:
     target = models_cache_dir()
     if not yes:
         if not click.confirm(
-            f"Download small wake-word models (openWakeWord + Vosk EN ~40MB) into {target}?"
+            f"Download small models (openWakeWord + Vosk EN ~40MB + MediaPipe gesture ~8MB) into {target}?"
         ):
             console.print("[dim]Aborted.[/dim]")
             return
@@ -596,6 +771,7 @@ def daemon_gestures() -> None:
 @daemon_gestures.command("status")
 def gestures_status() -> None:
     """Show daemon gesture config, camera owner, and backend availability."""
+    from openjarvis.daemon.doctor import gesture_model_path
     from openjarvis.daemon.gestures import (
         OPTIONAL_GESTURE_INSTALL_HINT,
         detect_gesture_backends,
@@ -604,17 +780,20 @@ def gestures_status() -> None:
 
     cfg = load_config().gestures
     backends = detect_gesture_backends()
+    model_ok = gesture_model_path().exists()
     owner = get_camera_owner() or "none"
     console.print(
         f"Enabled: {cfg.enabled} | camera_index: {cfg.camera_index} | fps: {cfg.fps} | "
         f"preview: {cfg.preview} | level_for_pointer: {cfg.level_for_pointer}"
     )
-    console.print(f"Camera owner: {owner}")
+    console.print(f"Camera owner: {owner} | Model: {'present' if model_ok else 'missing'}")
     console.print(
         "Backends: " + ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in backends.items())
     )
     if not (backends["cv2"] and backends["mediapipe"]):
         console.print(f"[dim]{OPTIONAL_GESTURE_INSTALL_HINT}[/dim]")
+    elif not model_ok:
+        console.print("[dim]Model missing. Run: uv run friday daemon download-models[/dim]")
 
 
 @daemon_gestures.command("on")
@@ -647,18 +826,40 @@ def gestures_off() -> None:
 
 
 @daemon_gestures.command("test")
-def gestures_test() -> None:
-    """Run gesture practice mode (shows detected gestures without triggering actions)."""
+@click.option("--camera-index", type=int, default=None, help="Camera index override (default: config).")
+@click.option("--fps", type=int, default=12, show_default=True, help="Target FPS cap (10-15 recommended).")
+def gestures_test(camera_index: int | None, fps: int) -> None:
+    """Open live camera preview with hand skeleton, FPS, and gesture label (no actions)."""
     from openjarvis.daemon.gestures import (
         OPTIONAL_GESTURE_INSTALL_HINT,
         detect_gesture_backends,
+        run_gesture_loop,
     )
 
     backends = detect_gesture_backends()
     if not (backends["cv2"] and backends["mediapipe"]):
         console.print(f"[yellow]{OPTIONAL_GESTURE_INSTALL_HINT}[/yellow]")
         raise SystemExit(1)
-    console.print("Gesture practice mode ready (no actions triggered). Press Ctrl+C to exit.")
+
+    cfg = load_config().gestures
+    cam_idx = cfg.camera_index if camera_index is None else int(camera_index)
+    console.print(
+        f"Starting gesture practice preview on camera {cam_idx} (320x240, {fps} fps cap, "
+        "no actions, frames never saved). Press 'q' or Ctrl+C to exit."
+    )
+    ok, message = run_gesture_loop(
+        camera_index=cam_idx,
+        fps=max(5, min(15, int(fps))),
+        width=320,
+        height=240,
+        practice_mode=True,
+        show_preview=True,
+        on_status=lambda note: console.print(f"[yellow]{note}[/yellow]"),
+    )
+    if not ok:
+        console.print(f"[red]{message}[/red]")
+        raise SystemExit(1)
+    console.print(f"[dim]{message}[/dim]")
 
 
 @daemon_gestures.command("calibrate")
