@@ -305,7 +305,7 @@ $audio = Invoke-RestMethod -Uri "https://openrouter.ai/api/v1/audio/speech" -Met
 Run Friday in the background without opening a browser or pressing Space:
 
 ```powershell
-uv sync --extra dev --extra server --extra speech --extra inference-cloud --extra daemon --extra gestures
+uv sync --extra dev --extra server --extra speech --extra inference-cloud --extra daemon
 uv run friday daemon doctor
 uv run friday daemon download-models
 uv run friday daemon test-mic
@@ -326,21 +326,8 @@ Audio stays in memory only until a wake word (`Friday` / `फ्राइडे`
 - **Personal memory** (`personal_memory.json`, local only, opt-in): `"remember that ..."`, `"what do you remember about ..."`, `"forget ..."`; every write asks `"Shall I remember that, sir?"` and refuses passwords, OTPs, card/bank/ID numbers, and health data. CLI: `friday memory forget <id|keyword>`.
 - **Daily briefings**: `friday briefing now`, `friday briefing schedule 09:00`, `friday briefing unschedule`.
 
-### Hand gesture control (optional, local-only)
-
-See [GESTURES.md](docs/my-notes/GESTURES.md) for the gesture chart, privacy rules, offline Apache-2.0 MediaPipe lite model bundle steps, and the Phase 2 OS pointer safety guard (`desktop.level >= 2`, disabled by default). Camera is OFF by default and no CDN is used at runtime.
-
 ### Central tool list, hands-free `/friday`, and screen awareness
 
 - `GET /v1/friday/tools` (localhost) returns the exact tool list and capability line wired to Friday (`open_app`, `weather`, `web_search`, `web_fetch`, `task_tracker`, `github_repos`, `personal_memory`, plus level-gated window/screen tools).
 - `GET /v1/daemon/status` (localhost) reports whether the background daemon is running, its PID, camera owner, and configured wake words.
 - `uv run friday cloud free-models --vision-only` lists free OpenRouter models with image input (`vision` badge) for on-demand `screen_look` (per-use consent, memory only, sensitive windows redacted, all window/screen text treated as untrusted data).
-
-Background daemon gestures (works when `/friday` is minimized/closed; OFF by default):
-
-```powershell
-uv run friday daemon gestures status
-uv run friday daemon gestures on
-uv run friday daemon gestures test
-uv run friday daemon gestures off
-```

@@ -1,5 +1,6 @@
 import { ChatArea } from '../components/Chat/ChatArea';
 import { SystemPanel } from '../components/Chat/SystemPanel';
+import { SkillsPanel } from '../components/SkillsPanel';
 import { useAppStore } from '../lib/store';
 
 export function ChatPage() {
@@ -10,6 +11,9 @@ export function ChatPage() {
       <div className="flex-1 min-w-0">
         <ChatArea />
       </div>
+      <aside className="hidden w-72 shrink-0 border-l border-zinc-800 p-3 xl:block" aria-label="Skill runner">
+        <SkillsPanel />
+      </aside>
       {systemPanelOpen && <SystemPanel />}
     </div>
   );

@@ -48,6 +48,52 @@ async function readCloudKeyStatus(response: Response): Promise<CloudKeyStatus> {
   );
 }
 
+export interface SystemStats {
+  cpu_percent: number | null;
+  ram_percent: number | null;
+  disk_percent: number | null;
+}
+
+export async function getSystemStats(): Promise<SystemStats> {
+  const response = await apiFetch('/v1/system/stats');
+  if (!response.ok) return { cpu_percent: null, ram_percent: null, disk_percent: null };
+  return (await response.json()) as SystemStats;
+}
+
+export async function getTasksSummary(limit = 3): Promise<string[]> {
+  const response = await apiFetch(`/v1/tasks/summary?limit=${limit}`);
+  if (!response.ok) return [];
+  const data = await response.json();
+  return Array.isArray(data?.tasks) ? data.tasks : [];
+}
+
+export interface DesktopLevelState {
+  level: number;
+  kill_switch: boolean;
+}
+
+export async function getDesktopLevel(): Promise<DesktopLevelState> {
+  const response = await apiFetch('/v1/desktop/level');
+  if (!response.ok) throw new Error(`Failed to fetch desktop level (${response.status})`);
+  return (await response.json()) as DesktopLevelState;
+}
+
+export async function setDesktopLevel(level: number): Promise<DesktopLevelState> {
+  const response = await apiFetch('/v1/desktop/level', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ level }),
+  });
+  if (!response.ok) throw new Error(`Failed to set desktop level (${response.status})`);
+  return (await response.json()) as DesktopLevelState;
+}
+
+export async function stopDesktopControl(): Promise<DesktopLevelState> {
+  const response = await apiFetch('/v1/desktop/stop', { method: 'POST' });
+  if (!response.ok) throw new Error(`Failed to stop desktop control (${response.status})`);
+  return (await response.json()) as DesktopLevelState;
+}
+
 export interface FridayCommandResult {
   matched: boolean;
   needs_approval?: boolean;
@@ -57,6 +103,74 @@ export interface FridayCommandResult {
   reply?: string;
   content?: string;
   action_log?: string;
+}
+
+export interface FridayAgentResult {
+  ok: boolean;
+  reply: string;
+  needs_approval?: boolean;
+  approval_kind?: 'plan' | 'high_risk' | '';
+  steps_run?: number;
+  level?: number;
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  tools: string[];
+  aliases?: string[];
+  source?: string;
+}
+
+export async function fetchSkills(): Promise<SkillInfo[]> {
+  const response = await apiFetch('/v1/skills');
+  if (!response.ok) throw new Error(`Could not load skills (${response.status})`);
+  const data = (await response.json()) as { skills?: SkillInfo[] };
+  return Array.isArray(data.skills) ? data.skills : [];
+}
+
+export interface SkillRunResult {
+  ok: boolean;
+  skill?: string;
+  output?: string;
+  error?: string;
+  needs_approval?: boolean;
+  approval_prompt?: string;
+}
+
+export async function runSkill(name: string, approved = false): Promise<SkillRunResult> {
+  const response = await apiFetch(`/v1/skills/${encodeURIComponent(name)}/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approved }),
+  });
+  const result = (await response.json()) as SkillRunResult & { detail?: string };
+  if (!response.ok) throw new Error(result.detail || `Skill failed (${response.status})`);
+  return result;
+}
+
+export async function runFridayAgent(
+  text: string,
+  options?: {
+    plan_approved?: boolean;
+    high_risk_confirmed?: boolean;
+    signal?: AbortSignal;
+  },
+): Promise<FridayAgentResult> {
+  const response = await apiFetch('/v1/friday/agent', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text,
+      plan_approved: Boolean(options?.plan_approved),
+      high_risk_confirmed: Boolean(options?.high_risk_confirmed),
+    }),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Agent failed (${response.status})`);
+  }
+  return (await response.json()) as FridayAgentResult;
 }
 
 export async function runFridayCommand(
@@ -77,6 +191,7 @@ export async function runFridayCommand(
 
 export interface OpenRouterFreeModel {
   id: string;
+  routed_id?: string;
   context_length: number;
   tools: boolean;
   name?: string;

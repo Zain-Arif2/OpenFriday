@@ -16,7 +16,7 @@ The daemon degrades gracefully when optional packages are missing:
 
 ```powershell
 # Recommended install using optional extras (keeps base install lightweight)
-uv sync --extra dev --extra server --extra speech --extra inference-cloud --extra daemon --extra gestures
+uv sync --extra dev --extra server --extra speech --extra inference-cloud --extra daemon
 ```
 
 ## Commands
@@ -38,7 +38,7 @@ uv run friday daemon install-startup
 uv run friday daemon uninstall-startup
 ```
 
-`friday daemon start` refuses to claim it is listening for the wake word if no offline wake-word backend/model is available — run `friday daemon doctor` to see what is missing. Use `--detach` to run in the background (verifies the child reached `"loop started"` in `daemon.log` and keeps the terminal free). One process runs both voice and (when enabled) lazy-loaded gestures with one tray icon, one PID file, and one log. Use `POST /v1/daemon/control` (or the **Background Friday** card in `/friday` Settings) to toggle voice/gestures live or **Pause all** (releases mic and camera immediately).
+`friday daemon start` refuses to claim it is listening for the wake word if no offline wake-word backend/model is available — run `friday daemon doctor` to see what is missing. Use `--detach` to run in the background (verifies the child reached `"loop started"` in `daemon.log` and keeps the terminal free). One process runs the voice daemon with one tray icon, one PID file, and one log. Use `POST /v1/daemon/control` (or the **Background Friday** card in `/friday` Settings) to toggle voice live or **Pause all** (releases mic immediately).
 
 `install-startup` writes a per-user launcher to `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\OpenFridayDaemon.cmd` (no admin rights required).
 

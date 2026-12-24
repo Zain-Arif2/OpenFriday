@@ -511,6 +511,207 @@ def dispatch_command_local(
     return data if isinstance(data, dict) else {"matched": False}
 
 
+def dispatch_agent_local(
+    text: str,
+    *,
+    port: int = 8000,
+    plan_approved: bool = False,
+    high_risk_confirmed: bool = False,
+    http_post: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """POST multi-step or unmatched *text* to local ``/v1/friday/agent``."""
+    url = f"http://127.0.0.1:{int(port)}/v1/friday/agent"
+    poster = http_post or httpx.post
+    resp = poster(
+        url,
+        json={
+            "text": text,
+            "plan_approved": plan_approved,
+            "high_risk_confirmed": high_risk_confirmed,
+        },
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    return data if isinstance(data, dict) else {"ok": False}
+
+
+_INSTANT_SMALL_TALK: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^(?:can|could|do)\s+you\s+hear\s+me$", re.I), "Loud and clear, sir."),
+    (re.compile(r"^(?:you\s+heard\s+me|did\s+you\s+hear\s+me|heard\s+me)$", re.I), "Yes, sir. Loud and clear."),
+    (re.compile(r"^(?:are\s+you\s+there|you\s+there|are\s+you\s+up|are\s+you\s+listening)$", re.I), "Right here, sir."),
+    (re.compile(r"^(?:hello|hi|hey|yo|good\s+morning|good\s+afternoon|good\s+evening)$", re.I), "Good day, sir. How can I help?"),
+    (re.compile(r"^(?:how\s+are\s+you|how\s+are\s+you\s+doing|how\s+is\s+it\s+going)$", re.I), "All systems steady, sir. What shall we tackle?"),
+    (re.compile(r"^(?:who\s+are\s+you|what\s+is\s+your\s+name)$", re.I), "I'm Friday, your OpenFriday assistant, sir."),
+    (re.compile(r"^(?:thanks|thank\s+you|shukriya)$", re.I), "Anytime, sir."),
+    (re.compile(r"^(?:test|testing|mic\s+test|audio\s+test)$", re.I), "Receiving you clearly, sir."),
+)
+
+
+def match_instant_small_talk(text: str) -> str | None:
+    """Return an instant persona reply for trivial small talk without calling the LLM."""
+    cleaned = re.sub(r"[\s.!?,;:।]+$", "", re.sub(r"\s+", " ", (text or "").strip()))
+    if not cleaned:
+        return None
+    for pattern, reply in _INSTANT_SMALL_TALK:
+        if pattern.fullmatch(cleaned):
+            return reply
+    return None
+
+
+def strip_leading_wake_word(
+    text: str,
+    wake_words: tuple[str, ...] = DEFAULT_WAKE_WORDS,
+) -> tuple[str, bool]:
+    """Strip a leading wake word (e.g. ``'Friday can you hear me?'``).
+
+    Returns ``(remainder, wake_only)``. If only a wake word was spoken,
+    returns ``("", True)``.
+    """
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return "", False
+    cleaned = re.sub(r"^(?:hey|hello|hi|ok|okay|yo)[\s,;:!.\-।]+", "", cleaned, flags=re.I).strip()
+    words = sorted((w.strip() for w in wake_words if w.strip()), key=len, reverse=True)
+    if not words:
+        return cleaned, False
+    escaped = "|".join(re.escape(w) for w in words)
+    m = re.match(rf"^(?:{escaped})(?:[\s,;:!.\-।]+(.*))?$", cleaned, flags=re.I | re.DOTALL)
+    if m is None:
+        return cleaned, False
+    rest = re.sub(r"^[\s,;:!.\-।]+|[\s,;:!.\-।]+$", "", (m.group(1) or "").strip())
+    if not rest:
+        return "", True
+    return rest, False
+
+
+def split_reply_sentences(text: str) -> list[str]:
+    """Split a reply into short speakable sentences for progressive TTS playback."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return []
+    parts = re.split(r"(?<=[.!?।])\s+", cleaned)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def speak_local_blocking(
+    text: str,
+    *,
+    speaker_fn: Callable[[str], None] | None = None,
+) -> float:
+    """Speak *text* synchronously (blocking until playback completes).
+
+    Returns elapsed seconds. Uses offline Windows SAPI via PowerShell when no
+    custom ``speaker_fn`` is provided, never writing audio files to disk.
+    """
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if not clean:
+        return 0.0
+    t0 = time.monotonic()
+    if callable(speaker_fn):
+        speaker_fn(clean)
+        return max(0.0, time.monotonic() - t0)
+    if os.name == "nt":
+        import subprocess
+
+        safe_text = clean.replace("'", "''")
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+            f"$s.Speak('{safe_text}')"
+        )
+        try:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=20,
+            )
+        except Exception:
+            pass
+    return max(0.0, time.monotonic() - t0)
+
+
+def speak_sentences_blocking(
+    text: str,
+    *,
+    speaker_fn: Callable[[str], None] | None = None,
+) -> float:
+    """Speak a reply sentence by sentence as each finishes; return total TTS time."""
+    total = 0.0
+    for sentence in split_reply_sentences(text):
+        total += speak_local_blocking(sentence, speaker_fn=speaker_fn)
+    return total
+
+
+def preload_whisper_model(model_name: str = "base") -> bool:
+    """Preload the local faster-whisper model once at daemon startup."""
+    key = model_name or "base"
+    if key in _WHISPER_CACHE:
+        return True
+    try:
+        from faster_whisper import WhisperModel
+
+        _WHISPER_CACHE[key] = WhisperModel(key, device="cpu", compute_type="int8")
+        return True
+    except Exception:
+        return False
+
+
+def resolve_fast_cloud_model() -> str:
+    """Return the configured fast ``:free`` OpenRouter model id, or empty string."""
+    try:
+        from openjarvis.engine.openrouter_free_models import resolve_default_cloud_model
+
+        model_id, _source = resolve_default_cloud_model()
+        if model_id and (":free" in model_id or model_id.endswith("/free")):
+            return model_id
+    except Exception:
+        pass
+    return ""
+
+
+def ask_chat_local(
+    text: str,
+    *,
+    port: int = 8000,
+    system_prompt: str = "",
+    model: str = "",
+    history: list[dict[str, str]] | None = None,
+    tools: list[str] | None = None,
+    http_post: Callable[..., Any] | None = None,
+) -> str:
+    """Fall back to local ``/v1/chat/completions`` with persona, history, and cloud model."""
+    url = f"http://127.0.0.1:{int(port)}/v1/chat/completions"
+    poster = http_post or httpx.post
+    messages: list[dict[str, str]] = []
+    if system_prompt.strip():
+        messages.append({"role": "system", "content": system_prompt.strip()})
+    if history:
+        messages.extend(history)
+    messages.append({"role": "user", "content": text})
+    payload: dict[str, Any] = {
+        "messages": messages,
+        "max_tokens": 160,
+        "stream": False,
+    }
+    selected_model = (model or "").strip()
+    if selected_model:
+        payload["model"] = selected_model
+    if tools:
+        payload["tools_allowlist"] = list(tools)
+    resp = poster(url, json=payload, timeout=30.0)
+    resp.raise_for_status()
+    data = resp.json()
+    choices = data.get("choices") if isinstance(data, dict) else None
+    if isinstance(choices, list) and choices:
+        msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+        if isinstance(msg, dict):
+            return str(msg.get("content") or "").strip()
+    return ""
+
+
 class VoiceDaemonController:
     """State machine coordinating wake word, follow-up window, mute, and kill switch."""
 
@@ -622,9 +823,19 @@ class VoiceDaemonController:
             return {"action": "sleep"}
 
         if self.in_follow_up(now=ts):
-            cleaned = (transcript or "").strip()
+            cleaned = re.sub(r"\[unk\]", "", (transcript or ""), flags=re.IGNORECASE).strip()
+            cleaned = re.sub(r"\s+", " ", cleaned)
             if not cleaned:
                 return {"action": "ignored", "reason": "empty"}
+            # Never treat a trailing or repeated bare wake word ("friday") as a command.
+            bare_check = match_wake_word(
+                cleaned,
+                wake_words=self.wake_words,
+                strictness=self.wake_strictness,  # type: ignore[arg-type]
+                pause_after_seconds=pause_after_seconds,
+            )
+            if bare_check.triggered and bare_check.wake_only:
+                return {"action": "ignored", "reason": "bare_wake_in_follow_up"}
             self.last_caption = cleaned
             return {"action": "command", "command": cleaned, "via": "follow_up"}
 
@@ -648,6 +859,86 @@ class VoiceDaemonController:
 
         self.last_caption = match.command
         return {"action": "command", "command": match.command, "via": "wake_word"}
+
+
+def capture_command_audio(
+    frame_queue: Any,
+    *,
+    vad_threshold: float = 0.008,
+    max_seconds: float = 12.0,
+    no_speech_timeout: float = 6.0,
+    silence_seconds: float = 0.8,
+    pre_roll: list[bytes] | None = None,
+    sample_rate: int = SAMPLE_RATE,
+    frame_ms: int = FRAME_MS,
+) -> bytes:
+    """Capture one spoken command strictly in memory until ~0.8s silence or timeout."""
+    import queue as _queue
+
+    silence_frames = max(4, int((silence_seconds * 1000.0) / frame_ms))
+    cmd_vad = EnergyVADGate(
+        threshold=vad_threshold,
+        silence_frames_to_end=silence_frames,
+        min_speech_frames=3,
+    )
+    chunks: list[bytes] = list(pre_roll) if pre_roll else []
+    started = time.monotonic()
+    heard_speech = bool(chunks)
+
+    while True:
+        elapsed = time.monotonic() - started
+        if elapsed >= max_seconds:
+            break
+        if not heard_speech and elapsed >= no_speech_timeout:
+            break
+        try:
+            pcm = frame_queue.get(timeout=0.1)
+        except _queue.Empty:
+            continue
+        if not pcm:
+            continue
+        state = cmd_vad.process(pcm)
+        if state == "speech":
+            heard_speech = True
+            chunks.append(pcm)
+        elif state == "segment_end":
+            chunks.append(pcm)
+            break
+        elif heard_speech:
+            chunks.append(pcm)
+
+    return b"".join(chunks)
+
+
+_WHISPER_CACHE: dict[str, Any] = {}
+
+
+def transcribe_command_pcm(
+    pcm_int16: bytes,
+    *,
+    model_name: str = "base",
+    language: str = "",
+) -> str:
+    """Transcribe in-memory int16 PCM using local faster-whisper (no disk files)."""
+    if not pcm_int16:
+        return ""
+    try:
+        import numpy as np
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return ""
+
+    key = model_name or "base"
+    model = _WHISPER_CACHE.get(key)
+    if model is None:
+        model = WhisperModel(key, device="cpu", compute_type="int8")
+        _WHISPER_CACHE[key] = model
+
+    audio = np.frombuffer(pcm_int16, dtype=np.int16).astype(np.float32) / 32768.0
+    lang = language.strip() or None
+    segments, _info = model.transcribe(audio, language=lang, beam_size=1, vad_filter=False)
+    text = " ".join(str(seg.text or "").strip() for seg in segments).strip()
+    return text
 
 
 def check_resource_guard() -> str | None:
@@ -678,6 +969,8 @@ __all__ = [
     "VoiceDaemonController",
     "VoskResult",
     "VoskWakeDetector",
+    "ask_chat_local",
+    "capture_command_audio",
     "check_resource_guard",
     "compute_vad_threshold",
     "create_vosk_wake_detector",
@@ -685,14 +978,23 @@ __all__ = [
     "daemon_log_path",
     "daemon_pid_path",
     "detect_optional_engines",
+    "dispatch_agent_local",
     "dispatch_command_local",
     "evaluate_action_approval",
     "generate_chime_pcm",
     "is_in_quiet_hours",
+    "match_instant_small_talk",
     "parse_spoken_confirmation",
+    "preload_whisper_model",
     "read_daemon_logs",
+    "resolve_fast_cloud_model",
     "resolve_input_device_info",
     "sanitize_log_line",
+    "speak_local_blocking",
+    "speak_sentences_blocking",
+    "split_reply_sentences",
+    "strip_leading_wake_word",
+    "transcribe_command_pcm",
     "write_daemon_log",
 ]
 

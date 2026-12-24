@@ -371,7 +371,45 @@ class TestSkillRoutes:
         client = TestClient(_make_app())
         resp = client.get("/v1/skills")
         assert resp.status_code == 200
-        assert "skills" in resp.json()
+        data = resp.json()
+        assert data["count"] >= 2
+        assert {"task-triage", "repo-health-check"}.issubset(
+            {item["name"] for item in data["skills"]}
+        )
+
+    def test_run_skill_route_returns_visible_output(self, monkeypatch):
+        from openjarvis.skills import runtime
+
+        monkeypatch.setattr(
+            runtime,
+            "run_discovered_skill",
+            lambda name, approved=False: {
+                "ok": True,
+                "skill": name,
+                "output": "Finished with grounded output.",
+                "steps": [],
+            },
+        )
+        client = TestClient(_make_app())
+        response = client.post("/v1/skills/task-triage/run", json={})
+        assert response.status_code == 200
+        assert response.json()["output"] == "Finished with grounded output."
+
+    def test_run_skill_route_preserves_approval_card(self, monkeypatch):
+        from openjarvis.skills import runtime
+
+        monkeypatch.setattr(
+            runtime,
+            "run_discovered_skill",
+            lambda name, approved=False: {
+                "ok": False,
+                "needs_approval": True,
+                "approval_prompt": "Allow the requested action?",
+            },
+        )
+        response = TestClient(_make_app()).post("/v1/skills/task-triage/run", json={})
+        assert response.status_code == 200
+        assert response.json()["needs_approval"] is True
 
 
 class TestSessionRoutes:

@@ -59,7 +59,7 @@ export function ChatArea() {
   // Speak on the falling edge of a stream -- the moment a reply finishes -- and
   // never merely because a finished reply happens to be on screen. Opening the
   // app or switching conversations would otherwise read stale history aloud,
-  // and browsers block that anyway: playback with no preceding user gesture is
+  // and browsers block that anyway: playback without prior user activation is
   // rejected outright, so the failure would be silent in both senses.
   const streamingConversationRef = useRef<string | null>(null);
   useEffect(() => {

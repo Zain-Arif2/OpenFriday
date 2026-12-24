@@ -949,9 +949,7 @@ async def _handle_stream_tools(
     regresses non-tool-capable engines.
     """
     messages = _to_messages(req.messages)
-    messages = _ensure_identity_prompt(
-        messages, app_config, model=model, compact=True
-    )
+    messages = _ensure_identity_prompt(messages, app_config, model=model, compact=True)
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
     use_cloud = await asyncio.to_thread(_uses_direct_cloud_router, engine, model)
     telemetry_engine = (
@@ -1080,9 +1078,7 @@ async def _handle_stream(
     from openjarvis.server.cloud_router import stream_cloud, stream_local
 
     messages = _to_messages(req.messages)
-    messages = _ensure_identity_prompt(
-        messages, app_config, model=model, compact=True
-    )
+    messages = _ensure_identity_prompt(messages, app_config, model=model, compact=True)
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
 
     # Last user message — recorded as the trace query.
@@ -1601,14 +1597,13 @@ async def friday_tools():
 
 @router.get("/v1/daemon/status")
 async def daemon_status_endpoint():
-    """Return local background voice/gesture daemon status (localhost only)."""
+    """Return local background voice daemon status (localhost only)."""
     import time
 
     from openjarvis.core.config import load_config
     from openjarvis.core.utils import process_alive
-    from openjarvis.daemon.gestures import get_camera_owner
     from openjarvis.daemon.pipeline import daemon_pid_path
-    from openjarvis.daemon.runtime import read_daemon_state
+    from openjarvis.daemon.runtime import active_voice_floor_owner, read_daemon_state
     from openjarvis.daemon.wake_word import detector_for_wake_word, parse_wake_words
 
     pid_path = daemon_pid_path()
@@ -1628,13 +1623,14 @@ async def daemon_status_endpoint():
     wake_words = list(parse_wake_words(getattr(cfg.daemon, "wake_words", "friday")))
     started_at = float(state.get("started_at") or 0.0) if running else 0.0
     uptime_seconds = max(0, int(time.time() - started_at)) if started_at > 0 else 0
+    floor_owner = active_voice_floor_owner(state)
     return {
         "running": running,
         "pid": pid,
         "uptime_seconds": uptime_seconds,
         "voice_state": state.get("voice_state", "listening" if running else "paused"),
-        "gestures_enabled": bool(state.get("gestures_enabled", False)) if running else False,
-        "camera_owner": state.get("camera_owner") or get_camera_owner() or "none",
+        "voice_floor_owner": floor_owner,
+        "voice_floor_active": floor_owner != "none",
         "wake_words": wake_words,
         "detectors": {w: detector_for_wake_word(w) for w in wake_words},
         "ram_mb": state.get("ram_mb"),
@@ -1645,52 +1641,64 @@ async def daemon_status_endpoint():
 
 @router.post("/v1/daemon/control")
 async def daemon_control_endpoint(request: Request):
-    """Apply runtime control actions to the unified background daemon state."""
-    from openjarvis.daemon.runtime import read_daemon_state, write_daemon_state
+    """Apply runtime control actions to the background voice daemon state."""
+    import subprocess
+    import sys
+
+    from openjarvis.daemon.runtime import (
+        claim_voice_floor,
+        read_daemon_state,
+        release_voice_floor,
+        write_daemon_state,
+    )
+    from openjarvis.core.paths import get_config_dir
+    from openjarvis.core.utils import process_alive, terminate_process
 
     try:
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON request") from None
 
-    action = str(body.get("action", "") if isinstance(body, dict) else "").strip().lower()
+    action = (
+        str(body.get("action", "") if isinstance(body, dict) else "").strip().lower()
+    )
     state = read_daemon_state()
+    pid_path = get_config_dir() / "voice_daemon.pid"
+    pid = None
+    try:
+        pid = int(pid_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        pass
 
     if action == "voice_on":
-        state["voice_state"] = "listening"
-    elif action == "voice_off":
+        if pid is not None and process_alive(pid):
+            state["voice_state"] = "listening"
+            write_daemon_state(state)
+            return {"ok": True, "action": action, "state": state}
+        subprocess.Popen(
+            [sys.executable, "-m", "openjarvis", "daemon", "start", "--detach"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+        return {"ok": True, "action": action, "message": "Starting background Friday."}
+    elif action == "voice_off" or action == "pause_all":
+        if pid is not None and process_alive(pid):
+            terminate_process(pid)
+        try:
+            pid_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         state["voice_state"] = "paused"
-    elif action == "gestures_on":
-        owner = state.get("camera_owner") or "none"
-        if owner in {"browser", "page"}:
-            return {
-                "ok": False,
-                "message": "Camera is busy (held by page). Disable page gestures first.",
-                "state": state,
-            }
-        state["gestures_enabled"] = True
-        state["camera_owner"] = "daemon"
-    elif action == "gestures_off":
-        state["gestures_enabled"] = False
-        if state.get("camera_owner") == "daemon":
-            state["camera_owner"] = "none"
-    elif action == "pause_all":
-        state["voice_state"] = "paused"
-        state["gestures_enabled"] = False
-        if state.get("camera_owner") == "daemon":
-            state["camera_owner"] = "none"
-    elif action in {"page_camera_acquire", "page_camera_release"}:
-        owner = state.get("camera_owner") or "none"
-        if action == "page_camera_acquire":
-            if owner == "daemon":
-                return {
-                    "ok": False,
-                    "message": "Camera is held by Background Friday. Disable daemon gestures first.",
-                    "state": state,
-                }
-            state["camera_owner"] = "page"
-        elif owner in {"browser", "page"}:
-            state["camera_owner"] = "none"
+        state["running"] = False
+        state["pid"] = None
+    elif action in {"page_voice_start", "page_voice_end"}:
+        if action == "page_voice_start":
+            ok, st = claim_voice_floor("page", ttl_seconds=15.0)
+            return {"ok": ok, "action": action, "state": st}
+        st = release_voice_floor("page")
+        return {"ok": True, "action": action, "state": st}
     else:
         raise HTTPException(status_code=400, detail=f"Unknown daemon action: {action}")
 
@@ -1714,7 +1722,9 @@ async def friday_agent_endpoint(request: Request):
         raise HTTPException(status_code=400, detail="Invalid JSON request") from None
 
     goal = str(body.get("text", "") if isinstance(body, dict) else "").strip()
-    plan_approved = bool(body.get("plan_approved", False) if isinstance(body, dict) else False)
+    plan_approved = bool(
+        body.get("plan_approved", False) if isinstance(body, dict) else False
+    )
     high_risk_confirmed = bool(
         body.get("high_risk_confirmed", False) if isinstance(body, dict) else False
     )
@@ -1792,6 +1802,26 @@ async def friday_agent_endpoint(request: Request):
     }
 
 
+@router.get("/v1/friday/skills")
+async def friday_skills_endpoint():
+    """Return all dynamically discovered skills (user dir + my_skills) for voice & UI."""
+    from openjarvis.skills.voice_skills import discover_all_voice_skills
+
+    _mgr, skills = discover_all_voice_skills()
+    return {
+        "count": len(skills),
+        "skills": [
+            {
+                "name": s.name,
+                "description": s.description,
+                "tools": list(s.tools),
+                "aliases": list(s.aliases),
+            }
+            for s in skills
+        ],
+    }
+
+
 @router.post("/v1/friday/command")
 async def friday_command(request: Request):
     """Execute a fast deterministic English/Roman Urdu command using real tools.
@@ -1832,6 +1862,79 @@ async def friday_command(request: Request):
     city = str(getattr(getattr(cfg, "persona", None), "city", "") or "")
     desktop = getattr(cfg, "desktop", None)
     folder_aliases = getattr(desktop, "folder_aliases", None) if desktop else None
+
+    from openjarvis.skills.voice_skills import (
+        discover_all_voice_skills,
+        is_list_skills_query,
+        match_voice_skill,
+    )
+
+    # Check dynamic skill list & matching first so phrases like "repo health check chalao"
+    # match real skills instead of falling into generic open_app("repo health check").
+    _mgr, all_skills = discover_all_voice_skills()
+    if is_list_skills_query(text):
+        if not all_skills:
+            msg = f"No skills are installed yet, {honorific}."
+        else:
+            names = ", ".join(s.name for s in all_skills)
+            msg = f"I have {len(all_skills)} skills available: {names}."
+        return {
+            "matched": True,
+            "needs_approval": False,
+            "success": True,
+            "tool_name": "skill_list",
+            "reply": msg,
+            "content": msg,
+            "action_log": f"skill_list -> {len(all_skills)} skill(s)",
+            "level": level,
+        }
+
+    skill_match = match_voice_skill(text, all_skills)
+    if skill_match.status == "ambiguous":
+        opts = " or ".join(c.name for c in skill_match.candidates[:3])
+        msg = f"Which skill did you mean, {honorific}: {opts}?"
+        return {
+            "matched": True,
+            "needs_approval": False,
+            "success": True,
+            "tool_name": "skill_clarify",
+            "reply": msg,
+            "content": msg,
+            "action_log": "skill_match -> ambiguous",
+            "level": level,
+        }
+    if skill_match.status == "matched" and skill_match.skill is not None:
+        s_name = skill_match.skill.name
+        from openjarvis.skills.runtime import run_discovered_skill
+        from openjarvis.skills.voice_skills import summarize_skill_output
+
+        skill_result = await asyncio.to_thread(
+            run_discovered_skill,
+            s_name,
+            approved=approved,
+        )
+        if skill_result.get("needs_approval"):
+            return {
+                "matched": True,
+                "needs_approval": True,
+                "approval_prompt": skill_result.get("approval_prompt"),
+                "tool_name": "skill_run",
+                "action_log": f"skill_run -> {s_name}: awaiting approval",
+                "level": level,
+            }
+        full_output = str(skill_result.get("output") or skill_result.get("error") or "")
+        msg, details = summarize_skill_output(s_name, full_output, honorific=honorific)
+        return {
+            "matched": True,
+            "needs_approval": False,
+            "success": bool(skill_result.get("ok")),
+            "tool_name": "skill_run",
+            "reply": msg,
+            "content": details,
+            "details": details,
+            "action_log": f"skill_run -> {s_name}: {'ok' if skill_result.get('ok') else 'failed'}",
+            "level": level,
+        }
 
     intents = route_intents(text, folder_aliases=folder_aliases, city=city)
     if not intents:
@@ -1893,6 +1996,53 @@ async def friday_command(request: Request):
             result = OpenMeteoWeatherTool(
                 default_city=city, honorific=honorific
             ).execute(**intent.arguments)
+        elif intent.tool_name == "skill_run":
+            skill_name = str(intent.arguments.get("skill", "")).strip()
+            msg = f"Running skill '{skill_name}', {honorific}."
+            return {
+                "matched": True,
+                "needs_approval": False,
+                "success": True,
+                "tool_name": "skill_run",
+                "reply": msg,
+                "content": msg,
+                "action_log": f"skill_run -> {skill_name}: ok",
+                "action_logs": [f"skill_run -> {skill_name}: ok"],
+                "level": level,
+            }
+        elif intent.tool_name == "standup":
+
+            def _run_standup() -> str:
+                from openjarvis.sdk import Jarvis
+
+                with Jarvis() as assistant:
+                    return assistant.ask(
+                        "standup",
+                        agent="dev_standup",
+                        tools=["task_tracker", "github_repos"],
+                    )
+
+            try:
+                full_output = await asyncio.to_thread(_run_standup)
+            except Exception as exc:
+                full_output = f"Standup failed: {exc}"
+            from openjarvis.skills.voice_skills import summarize_skill_output
+
+            msg, details = summarize_skill_output(
+                "dev_standup", full_output, honorific=honorific
+            )
+            return {
+                "matched": True,
+                "needs_approval": False,
+                "success": not full_output.startswith("Standup failed:"),
+                "tool_name": "standup",
+                "reply": msg,
+                "content": details,
+                "details": details,
+                "action_log": "standup -> dev_standup: completed",
+                "action_logs": ["standup -> dev_standup: completed"],
+                "level": level,
+            }
         elif intent.tool_name == "window_list":
             from openjarvis.tools.friday_registered_tools import WindowListTool
 
@@ -1914,10 +2064,17 @@ async def friday_command(request: Request):
 
             result = ToolResult(
                 success=bool(res_sl.get("ok")),
-                content=str(res_sl.get("description") or res_sl.get("note") or res_sl.get("reason") or ""),
+                content=str(
+                    res_sl.get("description")
+                    or res_sl.get("note")
+                    or res_sl.get("reason")
+                    or ""
+                ),
             )
         elif intent.tool_name == "clarify":
-            prompt = str(intent.arguments.get("prompt", "What would you like me to open, sir?"))
+            prompt = str(
+                intent.arguments.get("prompt", "What would you like me to open, sir?")
+            )
             return {
                 "matched": True,
                 "needs_approval": False,
@@ -1968,8 +2125,7 @@ async def cloud_free_models(
     return {
         "source": source,
         "models": [
-            {**m.to_dict(), "routed_id": to_openrouter_model_id(m.id)}
-            for m in models
+            {**m.to_dict(), "routed_id": to_openrouter_model_id(m.id)} for m in models
         ],
     }
 

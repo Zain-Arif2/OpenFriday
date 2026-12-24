@@ -1,5 +1,5 @@
 /**
- * Pure state helpers and Settings card for "Background Friday" daemon control.
+ * Pure state helpers and Settings card for "Background Friday" voice daemon control.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -9,33 +9,23 @@ export interface DaemonStatusPayload {
   pid: number | null;
   uptime_seconds?: number;
   voice_state?: 'listening' | 'paused';
-  gestures_enabled?: boolean;
-  camera_owner?: 'daemon' | 'browser' | 'page' | 'none' | null;
+  voice_floor_owner?: 'page' | 'daemon' | 'none';
   wake_words?: string[];
   ram_mb?: number | null;
 }
 
 export function derivePageControls(status: DaemonStatusPayload | null): {
   daemonRunning: boolean;
-  pageGesturesDisabled: boolean;
-  pageGesturesNote: string;
   pageHandsFreeDefaultOff: boolean;
   handsFreeNote: string;
 } {
   const daemonRunning = Boolean(status?.running);
-  const owner = status?.camera_owner || 'none';
-  const pageGesturesDisabled = owner === 'daemon';
-  const pageGesturesNote = pageGesturesDisabled
-    ? 'Camera is currently held by Background Friday. Disable daemon gestures to use page gestures.'
-    : '';
   const pageHandsFreeDefaultOff = daemonRunning;
   const handsFreeNote = daemonRunning
     ? 'Background Friday is already listening — keeping page hands-free off to avoid double handling.'
     : '';
   return {
     daemonRunning,
-    pageGesturesDisabled,
-    pageGesturesNote,
     pageHandsFreeDefaultOff,
     handsFreeNote,
   };
@@ -87,7 +77,6 @@ export function BackgroundFridayCard() {
 
   const derived = derivePageControls(status);
   const voiceListening = status?.voice_state === 'listening';
-  const gesturesOn = Boolean(status?.gestures_enabled);
 
   return (
     <div className="rounded-lg border border-amber-500/30 bg-zinc-950/80 p-3 text-xs text-zinc-200">
@@ -114,28 +103,16 @@ export function BackgroundFridayCard() {
         <button
           type="button"
           disabled={busy}
-          onClick={() => void sendControl(gesturesOn ? 'gestures_off' : 'gestures_on')}
-          className="rounded border border-amber-500/40 px-2 py-1 hover:bg-amber-500/20 disabled:opacity-50"
-        >
-          Gestures: {gesturesOn ? 'On' : 'Off'}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
           onClick={() => void sendControl('pause_all')}
           className="rounded border border-zinc-600 px-2 py-1 hover:bg-zinc-800 disabled:opacity-50"
         >
           Pause all
         </button>
       </div>
-      {derived.pageGesturesNote && (
-        <p className="mt-2 text-[11px] text-amber-300">{derived.pageGesturesNote}</p>
-      )}
       {derived.handsFreeNote && (
-        <p className="mt-1 text-[11px] text-zinc-400">{derived.handsFreeNote}</p>
+        <p className="mt-2 text-[11px] text-zinc-400">{derived.handsFreeNote}</p>
       )}
       {note && <p className="mt-1 text-[11px] text-amber-300">{note}</p>}
     </div>
   );
 }
-

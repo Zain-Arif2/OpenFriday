@@ -204,13 +204,16 @@ class SkillExecutor:
 
     @staticmethod
     def _render_template(template: str, ctx: Dict[str, Any]) -> str:
-        """Simple {key} placeholder rendering."""
+        """Simple {key} placeholder rendering safe for JSON string literals."""
 
         def _replace(match: re.Match) -> str:
             key = match.group(1)
-            val = ctx.get(key, match.group(0))
+            if key not in ctx:
+                return match.group(0)
+            val = ctx[key]
             if isinstance(val, str):
-                return val
+                # Escape for embedding inside a quoted JSON string literal.
+                return json.dumps(val)[1:-1]
             return json.dumps(val)
 
         return re.sub(r"\{(\w+)\}", _replace, template)

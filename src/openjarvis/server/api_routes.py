@@ -561,17 +561,57 @@ skills_router = APIRouter(prefix="/v1/skills", tags=["skills"])
 
 @skills_router.get("")
 async def list_skills(request: Request):
-    """List installed skills."""
+    """List SkillManager skills from user/repository dirs plus built-ins."""
     try:
+        import openjarvis.tools  # noqa: F401
         from openjarvis.core.registry import SkillRegistry
+        from openjarvis.skills.voice_skills import discover_all_voice_skills
 
-        skills = []
+        _manager, discovered = discover_all_voice_skills()
+        skills = [
+            {
+                "name": skill.name,
+                "description": skill.description,
+                "tools": list(skill.tools),
+                "aliases": list(skill.aliases),
+                "source": skill.source,
+            }
+            for skill in discovered
+        ]
+        names = {skill["name"] for skill in skills}
         for key in sorted(SkillRegistry.keys()):
-            skills.append({"name": key})
-        return {"skills": skills}
+            if key not in names:
+                entry = SkillRegistry.get(key)
+                skills.append(
+                    {
+                        "name": key,
+                        "description": str(getattr(entry, "description", "") or ""),
+                        "tools": [],
+                        "source": "built-in",
+                    }
+                )
+        return {"count": len(skills), "skills": skills}
     except Exception as exc:
         logger.warning("Failed to list skills: %s", exc)
-        return {"skills": []}
+        raise HTTPException(status_code=500, detail="Could not load skills") from exc
+
+
+@skills_router.post("/{skill_name}/run")
+async def run_skill_endpoint(skill_name: str, request: Request):
+    """Run a discovered skill through the same configured policy as the CLI."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON request") from None
+    approved = bool(body.get("approved", False)) if isinstance(body, dict) else False
+    from openjarvis.skills.runtime import run_discovered_skill
+
+    result = await asyncio.to_thread(
+        run_discovered_skill, skill_name, approved=approved
+    )
+    if result.get("error"):
+        raise HTTPException(status_code=404, detail=result["error"])
+    return result
 
 
 @skills_router.post("")

@@ -88,7 +88,7 @@ interface InputAreaProps {
 
 export function InputArea({ hidden = false, fridayMode = false, onSpeechError }: InputAreaProps) {
   const [input, setInput] = useState('');
-  const [agentToolsEnabled, setAgentToolsEnabled] = useState(false);
+  const [agentToolsEnabled, setAgentToolsEnabled] = useState(fridayMode);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);

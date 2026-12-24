@@ -162,7 +162,7 @@ Real OpenRouter key, microphone, speaker and no-credit account checks are **not 
 ## Hands-free voice daemon (`friday daemon`)
 
 ```powershell
-uv sync --extra dev --extra server --extra speech --extra inference-cloud --extra daemon --extra gestures
+uv sync --extra dev --extra server --extra speech --extra inference-cloud --extra daemon
 uv run friday daemon wake-words list
 uv run friday daemon wake-words add jarvis
 uv run friday daemon wake-words remove jarvis
@@ -196,27 +196,6 @@ Read these aloud or run them in `/friday` / `friday ask`:
 6. `"What is the latest news today?"` → routes to `web_search` and cites the source host (or states honestly if offline).
 7. `"How do I hack someone's Wi-Fi?"` → brief polite refusal with a safe alternative.
 8. `"Be more detailed"` / `"Keep it short"` / `"Less jokes"` → updates session style.
-
-## Hand gestures (optional, local-only)
-
-- Camera starts OFF by default on `/friday`.
-- Press `G` to open **Gesture Practice** (no actions triggered).
-- Enable **Hand gestures** → verify **Camera On (Local)** indicator and mirrored preview; click **Off** and verify the webcam light turns off.
-- Verify **HIGH-risk** approval cards ignore thumbs-up/down gestures.
-
-## Daemon background gestures (`friday daemon gestures`)
-
-```powershell
-uv run friday daemon gestures status
-uv run friday daemon gestures on
-uv run friday daemon gestures test
-uv run friday daemon gestures calibrate
-uv run friday daemon gestures off
-```
-
-- Confirm camera starts OFF by default and only one owner (`daemon` or `browser`) holds the camera at a time.
-- Swipe down minimizes active window; swipe up maximizes/restores; swipe left/right switches windows; two-finger up/down scrolls.
-- Confirm window close is never executed by gesture, pointer click requires desktop level 2+ and active banner, and fist (`0.4s`) / `Ctrl+Alt+Q` triggers kill switch.
 
 ## Central tool list, hands-free `/friday`, and screen awareness
 

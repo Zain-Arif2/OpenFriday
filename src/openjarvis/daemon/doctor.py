@@ -11,7 +11,6 @@ from typing import Any, Callable
 from urllib.request import urlretrieve
 
 from openjarvis.core.paths import get_config_dir
-from openjarvis.daemon.gestures import detect_gesture_backends
 from openjarvis.daemon.pipeline import detect_optional_engines
 
 # Small English Vosk model (~40 MB) — downloaded into user cache only, never repo.
@@ -19,17 +18,9 @@ VOSK_SMALL_EN_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-
 VOSK_SMALL_EN_DIRNAME = "vosk-model-small-en-us-0.15"
 VOSK_SMALL_EN_MIN_BYTES = 30_000_000
 
-# Official MediaPipe Tasks GestureRecognizer model (~8.3 MB, Apache-2.0) — user cache only.
-GESTURE_MODEL_URL = (
-    "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/"
-    "gesture_recognizer/float16/1/gesture_recognizer.task"
-)
-GESTURE_MODEL_FILENAME = "gesture_recognizer.task"
-GESTURE_MODEL_MIN_BYTES = 2_000_000
-
 SYNC_EXTRAS_CMD = (
     "uv sync --extra dev --extra server --extra speech "
-    "--extra inference-cloud --extra daemon --extra gestures"
+    "--extra inference-cloud --extra daemon"
 )
 
 
@@ -48,10 +39,6 @@ def models_cache_dir() -> Path:
 
 def vosk_model_dir() -> Path:
     return models_cache_dir() / VOSK_SMALL_EN_DIRNAME
-
-
-def gesture_model_path() -> Path:
-    return models_cache_dir() / GESTURE_MODEL_FILENAME
 
 
 def _has_openwakeword_models() -> bool:
@@ -110,11 +97,10 @@ def build_doctor_report(
     tts_backend: str = "auto",
     wake_words: tuple[str, ...] | None = None,
 ) -> list[DoctorRow]:
-    """Build status rows for every voice/gesture daemon component."""
+    """Build status rows for every voice daemon component."""
     from openjarvis.daemon.wake_word import DEFAULT_WAKE_WORDS, needs_openwakeword, vosk_grammar
 
     engines = detect_optional_engines()
-    gesture_backends = detect_gesture_backends()
     words = wake_words if wake_words is not None else DEFAULT_WAKE_WORDS
     use_oww = needs_openwakeword(words)
     rows: list[DoctorRow] = []
@@ -233,37 +219,6 @@ def build_doctor_report(
             DoctorRow("Global hotkeys", "missing", "pynput not installed", "uv sync --extra daemon")
         )
 
-    # 8. Camera / MediaPipe Tasks GestureRecognizer (.task model in user cache)
-    if gesture_backends.get("cv2") and gesture_backends.get("mediapipe"):
-        if gesture_model_path().exists():
-            rows.append(
-                DoctorRow(
-                    "Camera / MediaPipe",
-                    "ok",
-                    f"cv2 + mediapipe.tasks + {GESTURE_MODEL_FILENAME}",
-                    "",
-                )
-            )
-        else:
-            rows.append(
-                DoctorRow(
-                    "Camera / MediaPipe",
-                    "not configured",
-                    f"installed, {GESTURE_MODEL_FILENAME} missing",
-                    "uv run friday daemon download-models",
-                )
-            )
-    else:
-        missing_parts = [k for k, v in gesture_backends.items() if not v]
-        rows.append(
-            DoctorRow(
-                "Camera / MediaPipe",
-                "missing",
-                f"missing: {', '.join(missing_parts)}",
-                "uv sync --extra gestures",
-            )
-        )
-
     return rows
 
 
@@ -333,29 +288,6 @@ def download_daemon_models(
                 except OSError:
                     pass
 
-    # 3. MediaPipe Tasks GestureRecognizer model (~8.3 MB) into user cache dir.
-    g_path = gesture_model_path()
-    if g_path.exists():
-        messages.append(f"Gesture model already present at {g_path}.")
-    else:
-        tmp_path = target_root / f"{GESTURE_MODEL_FILENAME}.part"
-        try:
-            fetcher(GESTURE_MODEL_URL, str(tmp_path))
-            ok, reason = verify_file_min_size(tmp_path, GESTURE_MODEL_MIN_BYTES)
-            if not ok:
-                if tmp_path.exists():
-                    tmp_path.unlink()
-                messages.append(f"Gesture model download rejected: {reason}")
-            else:
-                tmp_path.replace(g_path)
-                messages.append(f"Gesture model saved to {g_path}.")
-        except Exception as exc:
-            if tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
-            messages.append(f"Gesture model download failed: {exc}")
     return messages
 
 
@@ -368,9 +300,6 @@ def clear_models_cache() -> None:
 
 __all__ = [
     "DoctorRow",
-    "GESTURE_MODEL_FILENAME",
-    "GESTURE_MODEL_MIN_BYTES",
-    "GESTURE_MODEL_URL",
     "SYNC_EXTRAS_CMD",
     "VOSK_SMALL_EN_DIRNAME",
     "VOSK_SMALL_EN_MIN_BYTES",
@@ -378,7 +307,6 @@ __all__ = [
     "build_doctor_report",
     "clear_models_cache",
     "download_daemon_models",
-    "gesture_model_path",
     "has_wake_word_backend",
     "models_cache_dir",
     "verify_file_min_size",

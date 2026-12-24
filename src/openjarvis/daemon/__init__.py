@@ -1,1 +1,1 @@
-from __future__ import annotations
+"""Hands-free background daemon package for OpenFriday."""

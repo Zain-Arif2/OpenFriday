@@ -1149,6 +1149,38 @@ class ToolsConfig:
     enabled: str = ""  # comma-separated default tools
 
 
+@dataclass(slots=True)
+class PersonaConfig:
+    """Settings for Friday's calm butler-engineer persona."""
+
+    enabled: bool = True
+    user_name: str = "Zain"
+    honorific: str = "sir"
+    spoken_brevity: bool = True
+    humor_level: int = 1  # 0 = dry/none, 1 = understated wit (default), 2 = playful
+    verbosity: str = "brief"  # "brief" (default), "normal", "detailed"
+    city: str = ""
+
+
+@dataclass(slots=True)
+class DaemonConfig:
+    """Settings for the hands-free background Friday voice daemon."""
+
+    wake_words: str = "friday,फ्राइडे,फ्रायडे"
+    wake_strictness: str = "normal"  # "normal", "loose", "strict"
+    stt_model: str = "base"  # "tiny", "base", "small"
+    stt_language: str = ""  # Empty = auto-detect (EN/UR/HI)
+    tts_backend: str = "auto"  # "auto" (edge_tts -> sapi), "edge_tts", "sapi"
+    sensitivity: float = 0.5  # 0.0 (less sensitive) to 1.0 (more sensitive)
+    follow_up_seconds: int = 20
+    listen_timeout_seconds: int = 6
+    max_command_seconds: int = 12
+    quiet_hours: str = ""  # Optional "HH:MM-HH:MM", e.g. "23:00-07:00"
+    start_paused: bool = False
+    overlay: bool = True
+    input_device: str = ""  # Empty = system default mic
+
+
 @dataclass
 class AgentConfig:
     """Agent harness settings — orchestration, tools, system prompt."""
@@ -1161,9 +1193,9 @@ class AgentConfig:
     system_prompt_path: str = ""  # path to system prompt file (.txt, .md)
     context_from_memory: bool = True  # inject relevant memory context into prompts
     default_system_prompt: str = (
-        "You are Friday, the assistant of OpenFriday. Be helpful, concise, "
-        "and accurate. Describe execution as local only when the selected "
-        "engine is local."
+        "You are Friday, the personal AI assistant of Zain. "
+        "Speak like a calm, courteous British butler-engineer. "
+        "Never say you are OpenJarvis; you are Friday, part of OpenFriday."
     )
 
     # Backward-compat property for old field name
@@ -1808,6 +1840,8 @@ class JarvisConfig:
     learning: LearningConfig = field(default_factory=LearningConfig)
     tools: ToolsConfig = field(default_factory=ToolsConfig)
     desktop: DesktopConfig = field(default_factory=DesktopConfig)
+    persona: PersonaConfig = field(default_factory=PersonaConfig)
+    daemon: DaemonConfig = field(default_factory=DaemonConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
@@ -2146,6 +2180,8 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
             "channel",
             "tools",
             "desktop",
+            "persona",
+            "daemon",
             "sandbox",
             "scheduler",
             "workflow",
