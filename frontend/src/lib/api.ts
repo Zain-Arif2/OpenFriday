@@ -594,11 +594,13 @@ export interface TranscriptionResult {
   language: string | null;
   confidence: number | null;
   duration_seconds: number;
+  fallback_notice?: string | null;
 }
 
 export interface SpeechHealth {
   available: boolean;
   backend?: string;
+  model?: string;
   reason?: string;
 }
 
@@ -672,6 +674,59 @@ export async function synthesizeSpeech(
     throw new Error(detail || `Speech synthesis failed: ${res.status}`);
   }
   return res.blob();
+}
+
+export async function synthesizeFridaySpeech(
+  text: string,
+  opts: { speed?: number; signal?: AbortSignal } = {},
+): Promise<{ audio: Blob; fallbackNotice: string | null }> {
+  const res = await apiFetch(`/v1/speech/friday-synthesize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, speed: opts.speed }),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = typeof body.detail === 'string' ? body.detail : '';
+    } catch {
+      // Keep the status-only message below when the body is not JSON.
+    }
+    throw new Error(detail || `Speech synthesis failed: ${res.status}`);
+  }
+  return {
+    audio: await res.blob(),
+    fallbackNotice: res.headers.get('x-fallback-notice'),
+  };
+}
+
+export async function fridayVoiceChat(
+  text: string,
+  options: {
+    system_prompt?: string;
+    history?: Array<{ role: string; content: string }>;
+  } = {},
+  signal?: AbortSignal,
+): Promise<{ reply: string; model: string; fallback_notice: string | null }> {
+  const res = await apiFetch('/v1/speech/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text,
+      system_prompt: options.system_prompt,
+      history: options.history,
+    }),
+    signal,
+  });
+  const body = await res.json();
+  if (!res.ok) {
+    throw new Error(
+      typeof body.detail === 'string' ? body.detail : `Voice chat failed: ${res.status}`,
+    );
+  }
+  return body;
 }
 
 export async function fetchTtsHealth(): Promise<TtsHealth> {

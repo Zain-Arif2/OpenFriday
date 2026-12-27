@@ -23,12 +23,7 @@ import { BackgroundFridayCard } from '../components/BackgroundFridayCard';
 import { SkillsPanel } from '../components/SkillsPanel';
 import { FridayHudCore, HudParticleField } from '../components/FridayHudCore';
 import {
-  HandsFreeController,
-  loadHandsFreeEnabled,
-  saveHandsFreeEnabled,
-} from '../lib/hands-free';
-import {
-  fetchSpeechHealth,
+  fridayVoiceChat,
   getCloudKeyStatus,
   getDesktopLevel,
   getOpenRouterFreeModels,
@@ -41,16 +36,14 @@ import {
   type SystemStats,
 } from '../lib/api';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../lib/tts';
-import { useAppStore } from '../lib/store';
+import { generateId, useAppStore } from '../lib/store';
 import { stripThinkTags } from '../lib/message-text';
 import { getGreeting, pickPersonaGreeting } from '../lib/greeting';
 import {
   DEFAULT_VOICE_PREFS,
-  OPENROUTER_402_MESSAGE,
-  getSpeechRecognitionCtor,
   hasBrowserSpeechSynthesis,
-  isOpenRouter402Error,
   isProviderErrorText,
+  isFemaleVoice,
   loadBrowserVoices,
   mapProviderErrorForVoice,
   readVoicePref,
@@ -59,7 +52,6 @@ import {
   stopBrowserSpeech,
   toOpenRouterRoutedId,
   writeVoicePref,
-  type BrowserSpeechRecognition,
   type VoicePrefs,
 } from '../lib/free-voice';
 import {
@@ -139,7 +131,6 @@ export function FridayMode() {
   const ttsState = useTtsStore((state) => state.state);
   const ttsLevel = useTtsStore((state) => state.audioLevel);
   const ttsError = useTtsStore((state) => state.error);
-  const ensureTtsHealth = useTtsStore((state) => state.ensureHealth);
 
   const [prefs, setPrefs] = useState<VoicePrefs>(() =>
     ({ ...DEFAULT_VOICE_PREFS, ...readVoicePref<Partial<VoicePrefs>>(PREFS_KEY, {}) }),
@@ -151,8 +142,6 @@ export function FridayMode() {
   const [bootIndex, setBootIndex] = useState(-1); // -1 = not started, 0..N-1 = booting, N = done
   const [browserSpeaking, setBrowserSpeaking] = useState(false);
   const [wordPulse, setWordPulse] = useState(0);
-  const [browserListening, setBrowserListening] = useState(false);
-  const [interimTranscript, setInterimTranscript] = useState('');
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [voiceNote, setVoiceNote] = useState('');
   const [toast, setToast] = useState<ErrorToast | null>(null);
@@ -161,8 +150,6 @@ export function FridayMode() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [forcedFreeSession, setForcedFreeSession] = useState(false);
-  const [serverSpeechAvailable, setServerSpeechAvailable] = useState<boolean | null>(null);
   const [actionHistory, setActionHistory] = useState<ActionEntry[]>([]);
   const [localReply, setLocalReply] = useState('');
   const [typedCaption, setTypedCaption] = useState('');
@@ -173,17 +160,11 @@ export function FridayMode() {
   const [freePool, setFreePool] = useState<string[]>([]);
   const [rotationCount, setRotationCount] = useState(0);
   const [desktopLevel, setDesktopLevelState] = useState(0);
-  const [handsFreeEnabled, setHandsFreeEnabled] = useState<boolean>(() =>
-    loadHandsFreeEnabled(),
-  );
-  const [handsFreeDaemonNote, setHandsFreeDaemonNote] = useState('');
   const [daemonRunning, setDaemonRunning] = useState(false);
   const [daemonVoiceState, setDaemonVoiceState] = useState('paused');
   const [daemonCaption, setDaemonCaption] = useState('');
   const lastDaemonEventRef = useRef('');
-  const daemonGuardAppliedRef = useRef(false);
   const speakTextRef = useRef<(text: string) => void>(() => {});
-  const handsFreeRef = useRef(new HandsFreeController(20000));
 
   useEffect(() => {
     let cancelled = false;
@@ -196,19 +177,6 @@ export function FridayMode() {
           const running = Boolean(data.running);
           setDaemonRunning(running);
           setDaemonVoiceState(String(data.voice_state || (running ? 'listening' : 'paused')));
-          handsFreeRef.current.setDaemonRunning(running);
-          if (running) {
-            setHandsFreeDaemonNote(handsFreeRef.current.getDaemonNotice());
-            // Default OFF only once on initial detection — never fight an explicit user click.
-            if (!daemonGuardAppliedRef.current) {
-              daemonGuardAppliedRef.current = true;
-              setHandsFreeEnabled(false);
-              handsFreeRef.current.setEnabled(false);
-            }
-          } else {
-            daemonGuardAppliedRef.current = false;
-            setHandsFreeDaemonNote('');
-          }
           const rawCap = String(data.last_caption || '').trim();
           const cap = rawCap.replace(/\[unk\]/gi, '').replace(/\s+/g, ' ').trim();
           const rep = String(data.last_reply || '').trim();
@@ -245,11 +213,6 @@ export function FridayMode() {
     };
   }, []);
 
-  const toggleHandsFree = useCallback((next: boolean) => {
-    setHandsFreeEnabled(next);
-    handsFreeRef.current.setEnabled(next);
-    saveHandsFreeEnabled(next);
-  }, []);
   const [killSwitchActive, setKillSwitchActive] = useState(false);
   const [systemStats, setSystemStats] = useState<SystemStats>({ cpu_percent: null, ram_percent: null, disk_percent: null });
   const [openTasks, setOpenTasks] = useState<string[]>([]);
@@ -260,19 +223,15 @@ export function FridayMode() {
   const [pageHidden, setPageHidden] = useState(document.hidden);
 
   const previousStream = useRef<string | null>(null);
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const pendingTranscriptRef = useRef('');
   const toastTimerRef = useRef<number | null>(null);
   const autoSpokenRef = useRef<string | null>(null);
-  const spaceHeldRef = useRef(false);
   const approvalTimerRef = useRef<number | null>(null);
   const replyTimerRef = useRef<number | null>(null);
   const bootTimerRef = useRef<number | null>(null);
   const bootDoneRef = useRef(false);
 
   const speechEnabled = settings.speechEnabled;
-  const useServerAudio = prefs.useServerAudio && !forcedFreeSession;
-  const hasWebSpeechStt = getSpeechRecognitionCtor() !== null;
+  const useServerAudio = true;
   const hasBrowserTts = hasBrowserSpeechSynthesis();
   const speakerOn = prefs.speakerOn;
 
@@ -320,7 +279,6 @@ export function FridayMode() {
   }, []);
 
   const showErrorToast = useCallback((rawMessage: string) => {
-    if (isOpenRouter402Error(rawMessage)) setForcedFreeSession(true);
     const { short, details } = sanitizeVoiceError(rawMessage);
     setToast({ short, details, expanded: false });
     setFlickerError(true);
@@ -422,7 +380,6 @@ export function FridayMode() {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (bootTimerRef.current !== null) window.clearInterval(bootTimerRef.current);
       stopBrowserSpeech();
-      recognitionRef.current?.abort();
     };
   }, []);
 
@@ -449,19 +406,6 @@ export function FridayMode() {
       window.speechSynthesis.removeEventListener('voiceschanged', onVoicesChanged);
     };
   }, [hasBrowserTts]);
-
-  // Only probe /v1/speech/* when user opted into server audio OR Web Speech STT is unsupported.
-  useEffect(() => {
-    if (!useServerAudio && hasWebSpeechStt) return;
-    let cancelled = false;
-    void fetchSpeechHealth().then((health) => {
-      if (!cancelled) setServerSpeechAvailable(health.available);
-    }).catch(() => {
-      if (!cancelled) setServerSpeechAvailable(false);
-    });
-    if (useServerAudio) void ensureTtsHealth();
-    return () => { cancelled = true; };
-  }, [ensureTtsHealth, hasWebSpeechStt, useServerAudio]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -502,7 +446,12 @@ export function FridayMode() {
       if (daemonRunning) return;
     }
     if (useServerAudio) {
-      void useTtsStore.getState().speak(`friday-${Date.now()}`, speakable);
+      void useTtsStore
+        .getState()
+        .speak(`friday-${Date.now()}`, speakable, { friday: true })
+        .then((notice) => {
+          if (notice) showErrorToast(notice);
+        });
       return;
     }
     void speakWithBrowser(speakable, {
@@ -522,7 +471,7 @@ export function FridayMode() {
       onEnd: () => { setBrowserSpeaking(false); setWordPulse(0); },
       onUnavailable: (note) => setVoiceNote(note),
     });
-  }, [daemonRunning, prefs.pitch, prefs.rate, prefs.voiceUri, speakerOn, useServerAudio]);
+  }, [daemonRunning, prefs.pitch, prefs.rate, prefs.voiceUri, showErrorToast, speakerOn, useServerAudio]);
 
   const stopAllSpeech = useCallback(() => {
     stopBrowserSpeech();
@@ -533,12 +482,6 @@ export function FridayMode() {
 
   useEffect(() => {
     if (!ttsError) return;
-    if (isOpenRouter402Error(ttsError)) {
-      setForcedFreeSession(true);
-      showErrorToast(OPENROUTER_402_MESSAGE);
-      useTtsStore.getState().stop();
-      return;
-    }
     showErrorToast(ttsError);
     useTtsStore.getState().stop();
   }, [showErrorToast, ttsError]);
@@ -705,7 +648,7 @@ export function FridayMode() {
   }, [speakText]);
 
   // Single-voice lock: tell the daemon to pause mic & TTS while /friday is recording or speaking.
-  const pageVoiceActive = browserListening || browserSpeaking || ttsState === 'speaking';
+  const pageVoiceActive = orbListening || browserSpeaking || ttsState === 'speaking';
   useEffect(() => {
     const action = pageVoiceActive ? 'page_voice_start' : 'page_voice_end';
     void fetch('/v1/daemon/control', {
@@ -729,17 +672,6 @@ export function FridayMode() {
       window.removeEventListener('beforeunload', release);
       release();
     };
-  }, []);
-
-  const dispatchToChat = useCallback((trimmed: string) => {
-    window.dispatchEvent(new CustomEvent('friday-mode-send-text', { detail: { text: trimmed } }));
-    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[data-friday-input], .friday-mode textarea');
-    if (textarea) {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-      setter?.call(textarea, trimmed);
-      textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    }
   }, []);
 
   const sendTranscriptToChat = useCallback(async (transcript: string) => {
@@ -782,109 +714,82 @@ export function FridayMode() {
         return;
       }
 
-      // Multi-step or unmatched -> send to unified general PC agent endpoint.
-      const agent = await runFridayAgent(trimmed);
-      if (agent.needs_approval) {
-        const prompt = agent.reply || 'Allow this plan?';
-        setPendingApproval({
-          text: trimmed,
-          prompt,
-          actionLog: `agent(${agent.approval_kind || 'plan'}): awaiting approval`,
-        });
-        if (approvalTimerRef.current !== null) window.clearTimeout(approvalTimerRef.current);
-        approvalTimerRef.current = window.setTimeout(() => {
-          setPendingApproval(null);
-          pushAction('plan approval timed out: denied');
-        }, APPROVAL_TIMEOUT_MS);
-        speakText(prompt);
-        return;
-      }
-      if (agent.reply) {
-        setLocalReply(agent.reply);
-        speakText(agent.reply);
-        if (agent.ok) return;
-      }
-    } catch (err) {
-      showErrorToast(err instanceof Error ? err.message : 'Command router failed.');
-    }
-    setLocalReply('');
-    dispatchToChat(trimmed);
-  }, [dispatchToChat, hudPrefs.sounds, pendingApproval, pushAction, resolveApproval, showErrorToast, speakText]);
-
-  const startBrowserListening = useCallback(() => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) return false;
-    stopAllSpeech();
-    pendingTranscriptRef.current = '';
-    setInterimTranscript('');
-    try {
-      const recognition = new Ctor();
-      recognition.lang = prefs.sttLang || 'en-US';
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.onresult = (event) => {
-        let finalText = '';
-        let interim = '';
-        for (let i = 0; i < event.results.length; i += 1) {
-          const item = event.results[i];
-          const text = item[0]?.transcript ?? '';
-          if (item.isFinal) finalText += `${text} `;
-          else interim += text;
+      const needsDesktopAgent =
+        /^(?:open|launch|close|click|type|search|look at|read|find|create|make|scroll|take a screenshot|screenshot)\b/i
+          .test(trimmed);
+      if (needsDesktopAgent) {
+        const agent = await runFridayAgent(trimmed);
+        if (agent.needs_approval) {
+          const prompt = agent.reply || 'Allow this plan?';
+          setPendingApproval({
+            text: trimmed,
+            prompt,
+            actionLog: `agent(${agent.approval_kind || 'plan'}): awaiting approval`,
+          });
+          if (approvalTimerRef.current !== null) window.clearTimeout(approvalTimerRef.current);
+          approvalTimerRef.current = window.setTimeout(() => {
+            setPendingApproval(null);
+            pushAction('plan approval timed out: denied');
+          }, APPROVAL_TIMEOUT_MS);
+          speakText(prompt);
+          return;
         }
-        const combined = `${finalText}${interim}`.trim();
-        pendingTranscriptRef.current = combined;
-        setInterimTranscript(combined);
-      };
-      recognition.onerror = (event) => {
-        setBrowserListening(false);
-        setInterimTranscript('');
-        if (event.error && event.error !== 'no-speech' && event.error !== 'aborted') {
-          showErrorToast(`Microphone error: ${event.error}`);
+        if (agent.reply) {
+          setLocalReply(agent.reply);
+          speakText(agent.reply);
+          if (agent.ok) return;
         }
-      };
-      recognition.onend = () => {
-        setBrowserListening(false);
-        const toSend = pendingTranscriptRef.current.trim();
-        pendingTranscriptRef.current = '';
-        setInterimTranscript('');
-        if (toSend) void sendTranscriptToChat(toSend);
-      };
-      recognitionRef.current = recognition;
-      recognition.start();
-      setBrowserListening(true);
-      return true;
-    } catch (err) {
-      setBrowserListening(false);
-      showErrorToast(err instanceof Error ? err.message : 'Could not start speech recognition.');
-      return false;
-    }
-  }, [prefs.sttLang, sendTranscriptToChat, showErrorToast, stopAllSpeech]);
+      }
 
-  const stopBrowserListening = useCallback(() => {
-    const rec = recognitionRef.current;
-    if (!rec) return;
-    recognitionRef.current = null;
-    try { rec.stop(); } catch { setBrowserListening(false); }
-  }, []);
+      const response = await fridayVoiceChat(trimmed, {
+        history: messages
+          .slice(-12)
+          .filter((message) => message.role === 'user' || message.role === 'assistant')
+          .map(({ role, content }) => ({ role, content })),
+      });
+      setLocalReply(response.reply);
+      setModelHint(`Voice model: ${response.model}`);
+      if (response.fallback_notice) showErrorToast(response.fallback_notice);
+      const store = useAppStore.getState();
+      const conversationId = store.activeId || store.createConversation(selectedModel);
+      const timestamp = Date.now();
+      store.addMessage(conversationId, {
+        id: generateId(),
+        role: 'user',
+        content: trimmed,
+        timestamp,
+      });
+      store.addMessage(conversationId, {
+        id: generateId(),
+        role: 'assistant',
+        content: response.reply,
+        timestamp: timestamp + 1,
+      });
+      speakText(response.reply);
+    } catch (err) {
+      showErrorToast(err instanceof Error ? err.message : 'Voice request failed.');
+    }
+  }, [hudPrefs.sounds, messages, pendingApproval, pushAction, resolveApproval, selectedModel, showErrorToast, speakText]);
+
+  useEffect(() => {
+    const onTranscript = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string }>).detail;
+      if (detail?.text) void sendTranscriptToChat(detail.text);
+    };
+    window.addEventListener('friday-mode-transcript', onTranscript);
+    return () => window.removeEventListener('friday-mode-transcript', onTranscript);
+  }, [sendTranscriptToChat]);
 
   const holdToTalk = useCallback((held: boolean) => {
     if (!speechEnabled) return;
     if (held) {
       if (!awake) wakeFriday();
       stopAllSpeech();
-      if (!useServerAudio && hasWebSpeechStt) {
-        startBrowserListening();
-        return;
-      }
       window.dispatchEvent(new Event('friday-mode-push-to-talk-start'));
     } else {
-      if (recognitionRef.current) {
-        stopBrowserListening();
-        return;
-      }
       window.dispatchEvent(new Event('friday-mode-push-to-talk-stop'));
     }
-  }, [awake, hasWebSpeechStt, speechEnabled, startBrowserListening, stopAllSpeech, stopBrowserListening, useServerAudio, wakeFriday]);
+  }, [awake, speechEnabled, stopAllSpeech, wakeFriday]);
 
   const handleStopDesktop = useCallback(async () => {
     stopAllSpeech();
@@ -932,13 +837,6 @@ export function FridayMode() {
         return;
       }
       const tag = (event.target as HTMLElement | null)?.tagName;
-      if (event.code === 'Space' && !event.repeat && !useServerAudio && hasWebSpeechStt) {
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
-        event.preventDefault();
-        spaceHeldRef.current = true;
-        holdToTalk(true);
-        return;
-      }
       const action = mapHudHotkey(event.key, {
         targetTag: tag,
         ctrl: event.ctrlKey,
@@ -968,24 +866,15 @@ export function FridayMode() {
         else void document.exitFullscreen?.().catch(() => {});
       }
     };
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code === 'Space' && spaceHeldRef.current) {
-        event.preventDefault();
-        spaceHeldRef.current = false;
-        holdToTalk(false);
-      }
-    };
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
     };
-  }, [bootIndex, finishBoot, handleStopDesktop, hasWebSpeechStt, holdToTalk, hudPrefs.showPanels, stopAllSpeech, toggleSpeaker, updateHudPrefs, useServerAudio]);
+  }, [bootIndex, finishBoot, handleStopDesktop, hudPrefs.showPanels, holdToTalk, stopAllSpeech, toggleSpeaker, updateHudPrefs]);
 
   const handleSpeechError = useCallback((message: string) => showErrorToast(message), [showErrorToast]);
 
-  const isListening = browserListening || orbListening;
+  const isListening = orbListening;
   const isSpeaking = browserSpeaking || ttsState === 'speaking';
   const hudState = resolveHudState({
     error: flickerError,
@@ -1119,8 +1008,8 @@ export function FridayMode() {
       <section className="friday-mode-center" aria-label="Friday voice assistant">
         {!awake && <p className="friday-mode-wake-pill" role="status">Click anywhere or press Space to wake Friday</p>}
 
-        {(interimTranscript || daemonCaption || lastUser?.content) && (
-          <p className="friday-mode-user-line hud-top-caption">{interimTranscript || daemonCaption || lastUser?.content}</p>
+        {(daemonCaption || lastUser?.content) && (
+          <p className="friday-mode-user-line hud-top-caption">{daemonCaption || lastUser?.content}</p>
         )}
 
         <button
@@ -1218,8 +1107,8 @@ export function FridayMode() {
           <label>
             <span>Voice</span>
             <select value={prefs.voiceUri} onChange={(e) => updatePrefs({ voiceUri: e.target.value })}>
-              <option value="">Auto (English male preferred)</option>
-              {voices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}
+              <option value="">Automatic female voice</option>
+              {voices.filter(isFemaleVoice).map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}
             </select>
           </label>
           <label>
@@ -1267,26 +1156,20 @@ export function FridayMode() {
             <span>Subtle UI sounds (synthesized)</span>
           </label>
           <label className="friday-voice-checkbox">
-            <input
-              type="checkbox"
-              checked={handsFreeEnabled}
-              onChange={(e) => toggleHandsFree(e.target.checked)}
-            />
-            <span>Hands-free &ldquo;Friday&rdquo; (no Space)</span>
+            <input type="checkbox" checked={daemonRunning} disabled readOnly />
+            <span>Local wake word &ldquo;Friday&rdquo; (voice daemon)</span>
           </label>
-          {handsFreeDaemonNote && (
-            <p className="text-[11px] text-amber-300">{handsFreeDaemonNote}</p>
-          )}
+          <p className="text-[11px] text-amber-300">
+            {daemonRunning
+              ? 'Wake detection runs locally; post-wake audio is sent to the speech service.'
+              : 'Start `friday daemon start` to enable local wake detection.'}
+          </p>
           <div className="mt-2">
             <BackgroundFridayCard />
           </div>
           <div className="mt-2">
             <SkillsPanel compact />
           </div>
-          <label className="friday-voice-checkbox">
-            <input type="checkbox" checked={prefs.useServerAudio} onChange={(e) => { setForcedFreeSession(false); updatePrefs({ useServerAudio: e.target.checked }); }} />
-            <span>Use server audio (optional, may need paid credits)</span>
-          </label>
         </div>
       )}
 

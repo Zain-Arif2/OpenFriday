@@ -1,9 +1,21 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { toast } from 'sonner';
 import { transcribeAudio, fetchSpeechHealth } from '../lib/api';
 
 export type SpeechState = 'idle' | 'recording' | 'transcribing';
 
-export function useSpeech(enabled = true) {
+export function shouldStopAfterSilence(
+  hasSpeech: boolean,
+  silenceStartedAt: number | null,
+  now: number,
+): boolean {
+  return hasSpeech && silenceStartedAt !== null && now - silenceStartedAt >= 900;
+}
+
+export function useSpeech(
+  enabled = true,
+  onFallback?: (message: string) => void,
+) {
   const [state, setState] = useState<SpeechState>('idle');
   const [error, setError] = useState<string | null>(null);
   const [available, setAvailable] = useState(false);
@@ -14,8 +26,7 @@ export function useSpeech(enabled = true) {
   const backendRef = useRef<string | undefined>(undefined);
   const noticeShownRef = useRef(false);
 
-  // Check if speech backend is available on mount (skipped when disabled,
-  // e.g. in /friday mode which defaults to browser-native Web Speech API).
+  // Check whether server-side speech recognition is available before recording.
   useEffect(() => {
     if (!enabled) {
       setAvailable(false);
@@ -25,8 +36,14 @@ export function useSpeech(enabled = true) {
       .then((health) => {
         backendRef.current = health.backend;
         setAvailable(health.available);
+        if (!health.available) {
+          setError(health.reason || 'No server-side speech recognizer is available.');
+        }
       })
-      .catch(() => setAvailable(false));
+      .catch(() => {
+        setAvailable(false);
+        setError('Could not reach the server-side speech recognizer.');
+      });
   }, [enabled]);
 
   const startRecording = useCallback(async (): Promise<void> => {
@@ -51,6 +68,10 @@ export function useSpeech(enabled = true) {
 
       let audioContext: AudioContext | null = null;
       let levelTimer: number | null = null;
+      let recorder: MediaRecorder | null = null;
+      let hasSpeech = false;
+      let silenceStartedAt: number | null = null;
+      let silenceNotified = false;
       try {
         audioContext = new AudioContext();
         const analyser = audioContext.createAnalyser();
@@ -61,14 +82,26 @@ export function useSpeech(enabled = true) {
           analyser.getByteTimeDomainData(samples);
           let energy = 0;
           for (const sample of samples) energy += (sample - 128) ** 2;
-          setAudioLevel(Math.min(1, Math.sqrt(energy / samples.length) / 48));
+          const level = Math.min(1, Math.sqrt(energy / samples.length) / 48);
+          setAudioLevel(level);
+          if (!recorder || recorder.state !== 'recording' || silenceNotified) return;
+          if (level >= 0.06) {
+            hasSpeech = true;
+            silenceStartedAt = null;
+          } else if (hasSpeech) {
+            silenceStartedAt ??= Date.now();
+            if (shouldStopAfterSilence(hasSpeech, silenceStartedAt, Date.now())) {
+              silenceNotified = true;
+              window.dispatchEvent(new Event('speech-recording-silence'));
+            }
+          }
         };
         levelTimer = window.setInterval(sampleLevel, 90);
       } catch {
         // Voice capture remains usable when Web Audio analysis is unavailable.
       }
 
-      const recorder = new MediaRecorder(stream);
+      recorder = new MediaRecorder(stream);
       chunksRef.current = [];
 
       recorder.ondataavailable = (e) => {
@@ -109,6 +142,10 @@ export function useSpeech(enabled = true) {
 
         try {
           const result = await transcribeAudio(blob);
+          if (result.fallback_notice) {
+            if (onFallback) onFallback(result.fallback_notice);
+            else toast.warning(result.fallback_notice);
+          }
           setState('idle');
           resolve(result.text);
         } catch (err) {
@@ -121,7 +158,7 @@ export function useSpeech(enabled = true) {
 
       recorder.stop();
     });
-  }, []);
+  }, [onFallback]);
 
   return {
     state,

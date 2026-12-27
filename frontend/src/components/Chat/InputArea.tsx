@@ -120,7 +120,7 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
     audioLevel: speechAudioLevel,
     startRecording,
     stopRecording,
-  } = useSpeech(!fridayMode);
+  } = useSpeech(true, onSpeechError);
 
   useEffect(() => {
     setOrbSignals({ orbListening: speechState === 'recording', orbLevel: speechAudioLevel });
@@ -582,6 +582,16 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
 
   const pointerMicHeldRef = useRef(false);
   const pointerMicStartRef = useRef<Promise<void> | null>(null);
+  const sendRecognizedText = useCallback(async (text: string) => {
+    if (fridayMode) {
+      window.dispatchEvent(
+        new CustomEvent('friday-mode-transcript', { detail: { text } }),
+      );
+      return;
+    }
+    await sendMessage(text);
+  }, [fridayMode, sendMessage]);
+
   const handleMicHoldStart = useCallback(() => {
     if (micDisabled || pointerMicHeldRef.current) return;
     pointerMicHeldRef.current = true;
@@ -593,11 +603,11 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
     await pointerMicStartRef.current;
     try {
       const text = await stopRecording();
-      if (text.trim()) await sendMessage(text, fridayMode);
+      if (text.trim()) await sendRecognizedText(text.trim());
     } catch {
       // Speech hook reports errors through its normal toast path.
     }
-  }, [fridayMode, sendMessage, stopRecording]);
+  }, [sendRecognizedText, stopRecording]);
 
   useEffect(() => {
     if (!fridayMode) return;
@@ -632,7 +642,7 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
       pushToTalkHeldRef.current = false;
       try {
         const text = await stopRecording();
-        if (text.trim()) await sendMessage(text, fridayMode);
+        if (text.trim()) await sendRecognizedText(text.trim());
       } catch {
         // Speech hook reports errors through its normal toast path.
       }
@@ -647,15 +657,18 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
       }
     };
     const onBlur = () => { void stopAndSend(); void handleMicHoldEnd(); };
+    const onSilence = () => { void stopAndSend(); void handleMicHoldEnd(); };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('speech-recording-silence', onSilence);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('speech-recording-silence', onSilence);
     };
-  }, [pushToTalkKey, speechEnabled, speechAvailable, streamState.isStreaming, startRecording, stopRecording, sendMessage, handleMicHoldEnd, fridayMode]);
+  }, [pushToTalkKey, speechEnabled, speechAvailable, streamState.isStreaming, startRecording, stopRecording, sendRecognizedText, handleMicHoldEnd]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {

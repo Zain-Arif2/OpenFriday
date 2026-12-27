@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import { synthesizeSpeech, fetchTtsHealth } from './api';
+import { synthesizeFridaySpeech, synthesizeSpeech, fetchTtsHealth } from './api';
 import { toSpeakableText } from './message-text';
+import { loadBrowserVoices, selectPreferredVoice } from './free-voice';
 
 export type TtsState = 'idle' | 'loading' | 'speaking';
 
@@ -24,7 +25,7 @@ interface TtsStore {
   audioLevel: number;
   /** Last message spoken by autoplay, so a re-render never repeats it. */
   autoSpokenId: string | null;
-  speak: (id: string, text: string) => Promise<void>;
+  speak: (id: string, text: string, options?: { friday?: boolean }) => Promise<string | null>;
   stop: () => void;
   ensureHealth: () => Promise<void>;
   markAutoSpoken: (id: string) => void;
@@ -117,9 +118,10 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
 
   markAutoSpoken: (id: string) => set({ autoSpokenId: id }),
 
-  speak: async (id: string, text: string) => {
+  speak: async (id: string, text: string, options = {}) => {
     const trimmed = toSpeakableText(text);
-    if (!trimmed) return;
+    if (!trimmed) return null;
+    const friday = Boolean(options.friday);
 
     // Bump before teardown so a synthesis still in flight is both aborted and
     // fenced off by the token, even if the abort loses the race.
@@ -132,10 +134,12 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     controller = ac;
 
     try {
-      const blob = await synthesizeSpeech(trimmed, { signal: ac.signal });
-      if (mine !== token) return;
+      const synthesis = friday
+        ? await synthesizeFridaySpeech(trimmed, { signal: ac.signal })
+        : { audio: await synthesizeSpeech(trimmed, { signal: ac.signal }), fallbackNotice: null };
+      if (mine !== token) return null;
 
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(synthesis.audio);
       objectUrl = url;
       const el = new Audio(url);
       audio = el;
@@ -177,13 +181,17 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
       if (playbackContext?.state === 'suspended') await playbackContext.resume();
       await el.play();
       if (mine === token) set({ state: 'speaking', speakingId: id });
+      return synthesis.fallbackNotice;
     } catch (err) {
-      if (mine !== token) return;
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (mine !== token) return null;
+      if (err instanceof DOMException && err.name === 'AbortError') return null;
       // Free browser fallback when no server/cloud TTS backend is available.
       if (typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
         try {
           const utterance = new SpeechSynthesisUtterance(trimmed);
+          const voice = selectPreferredVoice(await loadBrowserVoices());
+          if (!voice) throw new Error('No female browser voice is available.');
+          utterance.voice = voice;
           utterance.onend = () => {
             if (mine !== token) return;
             set({ state: 'idle', speakingId: null, audioLevel: 0 });
@@ -195,7 +203,9 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
           set({ state: 'speaking', speakingId: id, error: null, errorId: null });
           window.speechSynthesis.cancel();
           window.speechSynthesis.speak(utterance);
-          return;
+          return friday
+            ? 'Online speech is unavailable; using a female browser voice.'
+            : null;
         } catch {
           // Fall through to reporting the original error.
         }
@@ -208,6 +218,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
         error: err instanceof Error ? err.message : 'Speech synthesis failed',
         errorId: id,
       });
+      return null;
     }
   },
 
