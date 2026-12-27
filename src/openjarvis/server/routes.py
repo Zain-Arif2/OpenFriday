@@ -2112,6 +2112,42 @@ async def cloud_key_status():
     return get_status()
 
 
+@router.get("/v1/cloud/groq/models")
+async def groq_cloud_models():
+    """Return Groq chat models without exposing the server-side API key."""
+    import os
+
+    if not os.environ.get("GROQ_API_KEY", "").strip():
+        return {
+            "configured": False,
+            "message": "Set GROQ_API_KEY and restart",
+            "models": [],
+        }
+
+    import httpx
+
+    from openjarvis.speech.groq import list_groq_chat_models
+
+    try:
+        model_ids = await asyncio.to_thread(list_groq_chat_models)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Unable to load Groq models: {exc}"
+        ) from None
+    except httpx.HTTPError:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to reach the Groq models API; check the server connection.",
+        ) from None
+    return {
+        "configured": True,
+        "models": [
+            {"id": f"groq/{model_id}", "desc": "Groq chat model"}
+            for model_id in model_ids
+        ],
+    }
+
+
 @router.post("/v1/cloud/keys")
 async def save_cloud_key(request: Request):
     """Save a provider key on this machine and refresh the cloud engine."""

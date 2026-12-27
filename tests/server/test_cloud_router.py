@@ -29,6 +29,7 @@ def test_gpt_oss_is_local(model):
         ("gpt-4o", "openai"),
         ("claude-sonnet-4-20250514", "anthropic"),
         ("gemini-2.5-pro", "google"),
+        ("groq/llama-3.3-70b-versatile", "groq"),
         ("openai/gpt-oss-20b", "openrouter"),
         ("openrouter/openai/gpt-oss-120b", "openrouter"),
         ("atlascloud/openai/gpt-oss-120b", "atlascloud"),
@@ -78,6 +79,98 @@ async def test_stream_cloud_normalizes_openrouter_model_before_forwarding(
 
     assert tokens == ["ok"]
     assert captured["model"] == expected_forwarded_model
+
+
+@pytest.mark.asyncio
+async def test_groq_model_routes_to_groq_openai_compatible_api(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "server-only-test-key")
+    captured: dict = {}
+
+    async def fake_stream_openai(model, messages, temperature, max_tokens, **kwargs):
+        captured.update(model=model, **kwargs)
+        yield "ok"
+
+    monkeypatch.setattr(cloud_router, "_stream_openai", fake_stream_openai)
+
+    result = [
+        token
+        async for token in cloud_router.stream_cloud(
+            "groq/llama-3.3-70b-versatile",
+            [Message(role="user", content="hello")],
+        )
+    ]
+
+    assert result == ["ok"]
+    assert captured == {
+        "model": "llama-3.3-70b-versatile",
+        "base_url": "https://api.groq.com/openai/v1",
+        "api_key_name": "GROQ_API_KEY",
+    }
+
+
+@pytest.mark.asyncio
+async def test_groq_chat_http_failure_is_clear_and_does_not_echo_key(monkeypatch):
+    secret = "server-only-test-key"
+    monkeypatch.setenv("GROQ_API_KEY", secret)
+    captured: dict = {}
+
+    class FakeResponse:
+        status_code = 401
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def raise_for_status(self):
+            request = httpx.Request(
+                "POST", "https://api.groq.com/openai/v1/chat/completions"
+            )
+            response = httpx.Response(401, request=request)
+            raise httpx.HTTPStatusError(
+                "Unauthorized", request=request, response=response
+            )
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def stream(self, _method, _url, **kwargs):
+            captured.update(kwargs)
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        cloud_router.httpx, "AsyncClient", lambda **_kwargs: FakeClient()
+    )
+
+    with pytest.raises(
+        ValueError, match="Groq rejected the request \\(HTTP 401\\)"
+    ) as exc:
+        async for _ in cloud_router.stream_cloud(
+            "groq/llama-3.3-70b-versatile",
+            [Message(role="user", content="hello")],
+        ):
+            pass
+
+    assert secret not in str(exc.value)
+    assert captured["headers"]["Authorization"] == f"Bearer {secret}"
+
+
+def test_groq_key_is_environment_only(tmp_path, monkeypatch):
+    env_file = tmp_path / "cloud-keys.env"
+    env_file.write_text('GROQ_API_KEY="file-secret"\n', encoding="utf-8")
+    monkeypatch.setattr(cloud_router, "_CLOUD_ENV_FILE", env_file)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    assert "GROQ_API_KEY" not in cloud_router._load_keys()
+    assert cloud_router.cloud_key_status()["GROQ_API_KEY"] is False
+    with pytest.raises(ValueError, match="Unsupported cloud provider key"):
+        cloud_router.save_cloud_key("GROQ_API_KEY", "must-not-persist")
+    assert env_file.read_text(encoding="utf-8") == 'GROQ_API_KEY="file-secret"\n'
 
 
 @pytest.mark.asyncio

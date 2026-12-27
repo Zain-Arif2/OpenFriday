@@ -2269,6 +2269,60 @@ def test_web_cloud_key_save_is_persistent_and_never_returned(
     assert (tmp_path / "cloud-keys.env").exists()
 
 
+def test_groq_models_endpoint_returns_prefixed_models_without_key(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "server-only-test-key")
+    monkeypatch.setattr(
+        "openjarvis.speech.groq.list_groq_chat_models",
+        lambda: ["llama-3.3-70b-versatile", "qwen-qwq-32b"],
+    )
+    client = TestClient(create_app(_make_engine(), "test-model", config=_test_config()))
+
+    response = client.get("/v1/cloud/groq/models")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "configured": True,
+        "models": [
+            {"id": "groq/llama-3.3-70b-versatile", "desc": "Groq chat model"},
+            {"id": "groq/qwen-qwq-32b", "desc": "Groq chat model"},
+        ],
+    }
+    assert "server-only-test-key" not in response.text
+
+
+def test_groq_models_endpoint_explains_missing_environment_key(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    client = TestClient(create_app(_make_engine(), "test-model", config=_test_config()))
+
+    response = client.get("/v1/cloud/groq/models")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "configured": False,
+        "message": "Set GROQ_API_KEY and restart",
+        "models": [],
+    }
+
+
+def test_groq_models_endpoint_surfaces_catalog_failure(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "server-only-test-key")
+
+    def fail_to_list():
+        raise RuntimeError("Groq models API returned HTTP 503.")
+
+    monkeypatch.setattr("openjarvis.speech.groq.list_groq_chat_models", fail_to_list)
+    client = TestClient(create_app(_make_engine(), "test-model", config=_test_config()))
+
+    response = client.get("/v1/cloud/groq/models")
+
+    assert response.status_code == 502
+    assert (
+        response.json()["detail"]
+        == "Unable to load Groq models: Groq models API returned HTTP 503."
+    )
+    assert "server-only-test-key" not in response.text
+
+
 def test_unknown_v1_route_returns_json_not_spa_html(client):
     response = client.get("/v1/cloud/missing-route")
 

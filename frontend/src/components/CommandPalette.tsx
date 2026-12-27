@@ -8,6 +8,7 @@ import {
   preloadModel,
   isTauri,
   getCloudKeyStatus,
+  getGroqCloudModels,
   getOpenRouterFreeModels,
   saveCloudKey,
   type OpenRouterFreeModel,
@@ -34,6 +35,7 @@ interface CloudProvider {
   name: string;
   envKey: string;
   models: Array<{ id: string; desc: string }>;
+  serverManaged?: boolean;
 }
 
 const CLOUD_PROVIDERS: CloudProvider[] = [
@@ -82,6 +84,12 @@ const CLOUD_PROVIDERS: CloudProvider[] = [
       { id: 'atlascloud/Qwen/Qwen3-235B-A22B-Instruct-2507', desc: 'Qwen3 235B via Atlas Cloud' },
     ],
   },
+  {
+    name: 'Groq',
+    envKey: 'GROQ_API_KEY',
+    models: [],
+    serverManaged: true,
+  },
 ];
 
 type Tab = 'installed' | 'catalogue' | 'cloud';
@@ -98,6 +106,9 @@ export function CommandPalette() {
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
   const [cloudKeyStatus, setCloudKeyStatus] = useState<Record<string, boolean>>({});
+  const [groqModels, setGroqModels] = useState<Array<{ id: string; desc: string }>>([]);
+  const [groqConfigured, setGroqConfigured] = useState(false);
+  const [groqMessage, setGroqMessage] = useState('Set GROQ_API_KEY and restart');
   const [cloudKeyError, setCloudKeyError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [freeModels, setFreeModels] = useState<OpenRouterFreeModel[]>([]);
@@ -139,6 +150,17 @@ export function CommandPalette() {
 
   useEffect(() => {
     void refreshCloudKeyStatus();
+    void getGroqCloudModels()
+      .then((result) => {
+        setGroqConfigured(result.configured);
+        setGroqMessage(result.message || 'Set GROQ_API_KEY and restart');
+        setGroqModels(result.models);
+      })
+      .catch((e: unknown) => {
+        setGroqConfigured(false);
+        setGroqModels([]);
+        setCloudKeyError(e instanceof Error ? e.message : 'Failed to fetch Groq models');
+      });
     void getOpenRouterFreeModels()
       .then((res) => {
         setFreeModels(res.models);
@@ -545,9 +567,12 @@ export function CommandPalette() {
               {CLOUD_PROVIDERS.map((provider) => {
                 const key = apiKeys[provider.envKey] || '';
                 const hasSavedKey = !!cloudKeyStatus[provider.envKey];
-                const hasKey = hasSavedKey || !!key.trim();
+                const hasKey = provider.serverManaged
+                  ? groqConfigured || hasSavedKey
+                  : hasSavedKey || !!key.trim();
                 const isVisible = showKeys[provider.envKey];
                 const isSaving = savingKey === provider.envKey;
+                const providerModels = provider.serverManaged ? groqModels : provider.models;
 
                 return (
                   <div key={provider.name} className="mb-4">
@@ -561,8 +586,8 @@ export function CommandPalette() {
                       )}
                     </div>
 
-                    {/* API key input */}
-                    <div className="flex gap-1.5 mb-2">
+                    {/* API keys for providers managed by the server stay server-side. */}
+                    {!provider.serverManaged && <div className="flex gap-1.5 mb-2">
                       <div className="flex-1 flex items-center rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
                         <Key size={12} className="ml-2.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
                         <input
@@ -602,12 +627,17 @@ export function CommandPalette() {
                           {isSaving ? 'Saving' : 'Remove'}
                         </button>
                       )}
-                    </div>
+                    </div>}
+                    {provider.serverManaged && !hasKey && (
+                      <div className="ml-5 mb-2 text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                        {groqMessage}
+                      </div>
+                    )}
 
                     {/* Models for this provider (only show if key is set) */}
-                    {hasKey && (
+                    {hasKey && providerModels.length > 0 && (
                       <div className="ml-5 flex flex-col gap-1">
-                        {provider.models.map((model) => {
+                        {providerModels.map((model) => {
                           const isActive = model.id === selectedModel;
                           return (
                             <button

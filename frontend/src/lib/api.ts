@@ -17,6 +17,34 @@ export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_I
 
 export type CloudKeyStatus = Record<string, boolean>;
 
+export interface GroqCloudModels {
+  configured: boolean;
+  message?: string;
+  models: Array<{ id: string; desc: string }>;
+}
+
+export async function getGroqCloudModels(): Promise<GroqCloudModels> {
+  const response = await apiFetch('/v1/cloud/groq/models');
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to fetch Groq models (HTTP ${response.status})`);
+  }
+  const result = await response.json();
+  return {
+    configured: result?.configured === true,
+    message: typeof result?.message === 'string' ? result.message : undefined,
+    models: Array.isArray(result?.models)
+      ? result.models.filter(
+          (model: unknown): model is { id: string; desc: string } =>
+            !!model &&
+            typeof model === 'object' &&
+            typeof (model as { id?: unknown }).id === 'string' &&
+            typeof (model as { desc?: unknown }).desc === 'string',
+        )
+      : [],
+  };
+}
+
 async function readCloudKeyStatus(response: Response): Promise<CloudKeyStatus> {
   const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
   const body = await response.text();
@@ -480,7 +508,16 @@ export async function deleteModel(modelName: string): Promise<void> {
   }
 }
 
-const _CLOUD_PREFIXES = ['gpt-', 'o1-', 'o3-', 'o4-', 'claude-', 'gemini-', 'openrouter/'];
+const _CLOUD_PREFIXES = [
+  'gpt-',
+  'o1-',
+  'o3-',
+  'o4-',
+  'claude-',
+  'gemini-',
+  'openrouter/',
+  'groq/',
+];
 
 export async function preloadModel(modelName: string, owner?: string): Promise<void> {
   // Cloud models don't need Ollama preloading

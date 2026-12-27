@@ -180,6 +180,54 @@ describe('Cloud Models key status', () => {
   });
 });
 
+describe('Groq Cloud Models', () => {
+  it('loads server-listed Groq model IDs without sending a provider key', async () => {
+    fetchMock.mockResolvedValue(new Response(
+      JSON.stringify({
+        configured: true,
+        models: [{ id: 'groq/llama-3.3-70b-versatile', desc: 'Groq chat model' }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+    const { getGroqCloudModels } = await freshApi();
+
+    await expect(getGroqCloudModels()).resolves.toEqual({
+      configured: true,
+      message: undefined,
+      models: [{ id: 'groq/llama-3.3-70b-versatile', desc: 'Groq chat model' }],
+    });
+    expect(fetchMock).toHaveBeenCalledWith('/v1/cloud/groq/models', { headers: {} });
+  });
+
+  it('returns the server message when Groq is not configured', async () => {
+    fetchMock.mockResolvedValue(new Response(
+      JSON.stringify({
+        configured: false,
+        message: 'Set GROQ_API_KEY and restart',
+        models: [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+    const { getGroqCloudModels } = await freshApi();
+
+    await expect(getGroqCloudModels()).resolves.toMatchObject({
+      configured: false,
+      message: 'Set GROQ_API_KEY and restart',
+      models: [],
+    });
+  });
+});
+
+describe('Groq model preloading', () => {
+  it('does not send cloud model IDs to the local Ollama preload endpoint', async () => {
+    const { preloadModel } = await freshApi();
+
+    await preloadModel('groq/llama-3.3-70b-versatile');
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
 describe('authHeaders', () => {
   it('omits Authorization when no key is set (keyless default unchanged)', async () => {
     const { authHeaders } = await freshApi();

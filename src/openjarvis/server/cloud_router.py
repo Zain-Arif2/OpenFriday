@@ -38,6 +38,7 @@ _OPENAI_PREFIXES = ("gpt-", "o1-", "o3-", "o4-", "chatgpt-")
 _ANTHROPIC_PREFIXES = ("claude-",)
 _GOOGLE_PREFIXES = ("gemini-",)
 _MINIMAX_PREFIXES = ("MiniMax-",)
+_GROQ_PREFIX = "groq/"
 # Atlas Cloud IDs are already "vendor/model", so they must be recognised by
 # their routing prefix before the generic '"/" means OpenRouter' fallback
 # below — otherwise "atlascloud/openai/gpt-4.1-mini" is sent to OpenRouter.
@@ -68,6 +69,9 @@ def _load_keys() -> dict[str, str]:
                     if len(val) >= 2:
                         val = val[1:-1]
                 keys[k.strip()] = val
+    # Groq credentials are environment-only and must never be loaded from the
+    # legacy cloud-keys file.
+    keys.pop("GROQ_API_KEY", None)
     # Process env can override (e.g. during testing)
     for name in (
         "OPENAI_API_KEY",
@@ -77,6 +81,7 @@ def _load_keys() -> dict[str, str]:
         "OPENROUTER_API_KEY",
         "MINIMAX_API_KEY",
         "ATLASCLOUD_API_KEY",
+        "GROQ_API_KEY",
     ):
         val = os.environ.get(name)
         if val:
@@ -95,6 +100,7 @@ def cloud_key_status() -> dict[str, bool]:
         "OPENROUTER_API_KEY",
         "MINIMAX_API_KEY",
         "ATLASCLOUD_API_KEY",
+        "GROQ_API_KEY",
     )
     return {name: bool(keys.get(name)) for name in provider_keys}
 
@@ -182,6 +188,8 @@ def get_provider(model: str) -> str | None:
         return "minimax"
     if model.startswith(_ATLASCLOUD_PREFIX):
         return "atlascloud"
+    if model.startswith(_GROQ_PREFIX):
+        return "groq"
     if any(model.startswith(org) for org in _LOCAL_HF_ORGS):
         return None  # local model, never route to cloud
     if "/" in model:  # openrouter format: "meta-llama/llama-3-8b"
@@ -354,6 +362,12 @@ async def _stream_openai(
                             payload.pop("reasoning", None)
                             continue
                         raise _openrouter_http_error(resp, model) from None
+                    if api_key_name == "GROQ_API_KEY":
+                        raise ValueError(
+                            f"Groq rejected the request (HTTP {resp.status_code}) "
+                            f"for model {model}. Check GROQ_API_KEY and "
+                            "model availability."
+                        ) from None
                     raise exc
                 async for line in resp.aiter_lines():
                     if not line.startswith("data: "):
@@ -553,6 +567,25 @@ async def stream_cloud(
     elif provider == "google":
         async for token in _stream_google(model, messages, temperature, max_tokens):
             yield token
+
+    elif provider == "groq":
+        keys = _load_keys()
+        if not keys.get("GROQ_API_KEY"):
+            raise ValueError("GROQ_API_KEY is not set. Set GROQ_API_KEY and restart.")
+        try:
+            async for token in _stream_openai(
+                model.removeprefix(_GROQ_PREFIX),
+                messages,
+                temperature,
+                max_tokens,
+                base_url="https://api.groq.com/openai/v1",
+                api_key_name="GROQ_API_KEY",
+            ):
+                yield token
+        except httpx.RequestError:
+            raise ValueError(
+                "Groq chat request failed; check the server connection and try again."
+            ) from None
 
     elif provider == "openrouter":
         keys = _load_keys()
