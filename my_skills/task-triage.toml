@@ -11,5 +11,5 @@ output_key = "open_tasks"
 
 [[skill.steps]]
 tool_name = "think"
-arguments_template = '{"thought": "Using only these open tasks, propose the top 3 tasks for today in priority order and briefly explain why: {open_tasks}"}'
+arguments_template = '{"thought": "{open_tasks}"}'
 output_key = "today_top_three"

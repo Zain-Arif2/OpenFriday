@@ -20,8 +20,19 @@ from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._desktop_policy import check_level, is_kill_switch_active
 from openjarvis.tools._stubs import BaseTool, ToolSpec
-from openjarvis.tools.gesture_pointer import is_sensitive_window
 from openjarvis.tools.window_awareness import wrap_untrusted_text
+
+_SENSITIVE_WINDOW_RE = re.compile(
+    r"(?:password|bitwarden|1password|keepass|lastpass|bank|banking|checkout|"
+    r"payment|stripe|paypal|otp|login|signin|sign[- ]in|cmd\.exe|powershell|"
+    r"windows\s+terminal|wt\.exe|bash|zsh)",
+    re.IGNORECASE,
+)
+
+
+def is_sensitive_window(title: str) -> bool:
+    """Return True if *title* matches a sensitive or terminal window."""
+    return bool(_SENSITIVE_WINDOW_RE.search(title or ""))
 
 _HIGH_RISK_LABEL_RE = re.compile(
     r"\b(?:send|post|publish|buy|purchase|checkout|pay|install|delete|remove|trash|account|password|security)\b",

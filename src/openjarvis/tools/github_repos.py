@@ -27,20 +27,12 @@ class GitHubReposTool(BaseTool):
             name="github_repos",
             description=(
                 "List a GitHub user's recently pushed repositories. The username "
-                "parameter is optional; when omitted or empty, use the "
-                "GITHUB_USER environment variable. Call this tool for requests "
-                "about the user's repositories or stale repositories."
+                "comes only from the GITHUB_USER environment variable. Call it for "
+                "repository or stale-repository requests."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "username": {
-                        "type": "string",
-                        "description": (
-                            "Optional GitHub username. Omit or use an empty string "
-                            "to use the GITHUB_USER environment variable."
-                        ),
-                    },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
@@ -54,13 +46,13 @@ class GitHubReposTool(BaseTool):
         )
 
     def execute(self, **params: Any) -> ToolResult:
-        username = str(params.get("username") or os.environ.get("GITHUB_USER", ""))
-        username = username.strip()
+        username = os.environ.get("GITHUB_USER", "").strip()
         if not username:
             return ToolResult(
                 tool_name=self.tool_id,
                 content=(
-                    "No GitHub username supplied; pass username or set GITHUB_USER."
+                    "GITHUB_USER is not set. Set GITHUB_USER to your GitHub "
+                    "username in your terminal, then rerun the skill."
                 ),
                 success=False,
             )

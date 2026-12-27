@@ -211,7 +211,7 @@ class DevStandupAgent(ToolUsingAgent):
         results: list[ToolResult] = []
         for name, arguments in (
             ("task_tracker", {"action": "list"}),
-            ("github_repos", {"username": ""}),
+            ("github_repos", {}),
         ):
             if name not in available:
                 result = ToolResult(

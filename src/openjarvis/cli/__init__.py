@@ -103,6 +103,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli.apps_cmd import apps
     from openjarvis.cli.ask import ask
     from openjarvis.cli.bench_cmd import bench
+    from openjarvis.cli.briefing_cmd import briefing
     from openjarvis.cli.channel_cmd import channel
     from openjarvis.cli.channels_cmd import channels
     from openjarvis.cli.chat_cmd import chat
@@ -111,6 +112,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli.config_cmd import config
     from openjarvis.cli.connect_cmd import connect
     from openjarvis.cli.daemon_cmd import restart, start, status, stop
+    from openjarvis.cli.desktop_cmd import desktop
     from openjarvis.cli.digest_cmd import digest
     from openjarvis.cli.doctor_cmd import doctor
     from openjarvis.cli.eval_cmd import eval_group
@@ -139,6 +141,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli.tool_cmd import tool
     from openjarvis.cli.vault_cmd import vault
     from openjarvis.cli.voice_cmd import voice
+    from openjarvis.cli.voice_daemon_cmd import voice_daemon
     from openjarvis.cli.workflow_cmd import workflow
 
     cli.add_command(init, "init")
@@ -158,6 +161,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     cli.add_command(channels, "channels")
     cli.add_command(scheduler, "scheduler")
     cli.add_command(standup, "standup")
+    cli.add_command(briefing, "briefing")
     cli.add_command(task, "task")
     cli.add_command(cloud, "cloud")
     cli.add_command(doctor, "doctor")
@@ -183,8 +187,10 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     cli.add_command(registry, "registry")
     cli.add_command(config, "config")
     cli.add_command(connect, "connect")
+    cli.add_command(desktop, "desktop")
     cli.add_command(digest, "digest")
     cli.add_command(voice, "voice")
+    cli.add_command(voice_daemon, "daemon")
 
     # Deep Research setup pulls the ingestion pipeline (embeddings/numpy). Guard
     # it so an import-time dependency failure cannot take down the whole CLI.

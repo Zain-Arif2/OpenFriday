@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
+from openjarvis.skills.deterministic import oldest_repositories, triage_tasks
 from openjarvis.skills.runtime import _FinalModelThinkTool
 from openjarvis.skills.voice_skills import (
     VoiceSkillInfo,
@@ -105,6 +107,34 @@ def test_final_think_without_model_ranks_dated_items() -> None:
     assert "No configured model; ranked by date" in result.content
     assert result.content.index("Earlier task") < result.content.index("Middle task")
     assert result.content.index("Middle task") < result.content.index("Later task")
+
+
+def test_task_triage_prioritizes_overdue_then_due_then_undated() -> None:
+    result = triage_tasks(
+        "u1: no due date\nu2: later (due 2027-01-20)\n"
+        "u3: overdue (due 2027-01-01)\nu4: soon (due 2027-01-15)",
+        today=date(2027, 1, 16),
+    )
+    lines = result.splitlines()
+    assert "overdue" in lines[1] and "Overdue since 2027-01-01" in lines[1]
+    assert "soon" in lines[2] and "Overdue since 2027-01-15" in lines[2]
+    assert "later" in lines[3] and "Due 2027-01-20" in lines[3]
+    assert "undated" not in lines[1:4]
+
+
+def test_repo_health_uses_three_oldest_returned_repos() -> None:
+    result = oldest_repositories(
+        "newest: 2d since push, 0 stars, 0 open issues, pushed_at=2027-01-22\n"
+        "oldest: 90d since push, 0 stars, 0 open issues [STALE], pushed_at=2026-10-26\n"
+        "middle: 40d since push, 0 stars, 0 open issues [STALE], pushed_at=2026-12-15\n"
+        "second-oldest: 75d since push, 0 stars, 0 open issues [STALE], pushed_at=2026-11-10\n"
+        "third-oldest: 60d since push, 0 stars, 0 open issues [STALE], pushed_at=2026-11-25"
+    )
+    assert result.index("oldest — 90 days") < result.index("second-oldest — 75 days")
+    assert result.index("second-oldest — 75 days") < result.index(
+        "third-oldest — 60 days"
+    )
+    assert "newest" not in result
 
 
 def test_summarize_skill_output_keeps_speech_short() -> None:

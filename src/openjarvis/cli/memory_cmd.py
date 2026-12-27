@@ -296,6 +296,20 @@ def clear(yes: bool) -> None:
     console.print(f"[green]Cleared {removed} memory fact(s).[/green]")
 
 
+@memory.command(name="forget")
+@click.argument("target")
+def forget_personal(target: str) -> None:
+    """Forget matching opt-in personal memory note(s) by ID or keyword."""
+    from openjarvis.tools.personal_memory import forget_fact
+
+    console = Console()
+    removed = forget_fact(target)
+    if removed == 0:
+        console.print(f"[yellow]No matching personal memory note found for:[/yellow] {target}")
+        return
+    console.print(f"[green]Forgot {removed} personal memory note(s).[/green]")
+
+
 @memory.command()
 @click.option(
     "--backend",

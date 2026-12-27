@@ -85,8 +85,12 @@ _LIST_TASKS_PATTERNS = (
     re.compile(r"^tasks?\s+(?:dikhao|batao)$", re.I),
 )
 _WEATHER_QUERY_PATTERNS = (
-    re.compile(r"^(?:tell\s+me\s+)?(?:the\s+)?weather(?:\s+(?:in|of|for|at)\s+(.+))?$", re.I),
-    re.compile(r"^what(?:'s| is)\s+the\s+weather(?:\s+(?:in|of|for|at)\s+(.+))?$", re.I),
+    re.compile(
+        r"^(?:tell\s+me\s+)?(?:the\s+)?weather(?:\s+(?:in|of|for|at)\s+(.+))?$", re.I
+    ),
+    re.compile(
+        r"^what(?:'s| is)\s+the\s+weather(?:\s+(?:in|of|for|at)\s+(.+))?$", re.I
+    ),
     re.compile(r"^do\s+i\s+need\s+an\s+umbrella(?:\s+(?:today|in|of\s+(.+)))?$", re.I),
     re.compile(r"^(.+?)\s+ka\s+(?:mausam|weather)(?:\s+batao)?$", re.I),
     re.compile(r"^(?:mausam|weather)\s+batao(?:\s+(.+))?$", re.I),
@@ -97,25 +101,50 @@ _WEATHER_QUERY_PATTERNS = (
 
 def _clean_weather_city(raw_city: str) -> str:
     city = re.sub(r"\s+", " ", (raw_city or "").strip())
-    city = re.sub(r"\s+(?:today|tomorrow|right\s+now|now|aaj|आज)$", "", city, flags=re.I)
+    city = re.sub(
+        r"\s+(?:today|tomorrow|right\s+now|now|aaj|आज)$", "", city, flags=re.I
+    )
     return city.strip(" ,.!?;:।")
+
+
 _SEARCH_PATTERNS = (
     re.compile(r"^search\s+(google|youtube|wikipedia|maps)\s+(?:for\s+)?(.+)$", re.I),
-    re.compile(r"^(google|youtube|wikipedia|maps)\s+(?:par|pe)\s+(.+?)\s+search\s+karo$", re.I),
+    re.compile(
+        r"^(google|youtube|wikipedia|maps)\s+(?:par|pe)\s+(.+?)\s+search\s+karo$", re.I
+    ),
     re.compile(r"^(?:search|find|look\s+up)\s+(?:for\s+)?(.+)$", re.I),
     re.compile(r"^(.+?)\s+(?:search\s+karo|dhundo|सर्च\s+करो|खोजो|ढूंढो)$", re.I),
 )
 _FILE_PATTERNS = (
-    re.compile(r"^open\s+(?:the\s+)?(.+?\.(?:pdf|docx|xlsx|pptx|txt|md|csv|png|jpg|jpeg|gif|webp|mp3|mp4|mkv|mov|json))$", re.I),
-    re.compile(r"^open\s+(?:the\s+)?(.+?)\s+(pdf|docx|xlsx|pptx|txt|md|csv|file)$", re.I),
+    re.compile(
+        r"^open\s+(?:the\s+)?(.+?\.(?:pdf|docx|xlsx|pptx|txt|md|csv|png|jpg|jpeg|gif|webp|mp3|mp4|mkv|mov|json))$",
+        re.I,
+    ),
+    re.compile(
+        r"^open\s+(?:the\s+)?(.+?)\s+(pdf|docx|xlsx|pptx|txt|md|csv|file)$", re.I
+    ),
     re.compile(r"^(.+?)\s+wali\s+file\s+kholo$", re.I),
 )
 _MEDIA_MAP: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^(?:pause|play|play\s+pause|resume)$", re.I), "play_pause"),
     (re.compile(r"^(?:next|next\s+track|next\s+song|agla\s+gaana)$", re.I), "next"),
-    (re.compile(r"^(?:previous|prev|previous\s+track|pichla\s+gaana)$", re.I), "previous"),
-    (re.compile(r"^(?:volume\s+up|increase\s+volume|awaaz\s+barhao|volume\s+barhao)$", re.I), "volume_up"),
-    (re.compile(r"^(?:volume\s+down|decrease\s+volume|awaaz\s+kam\s+karo|volume\s+kam\s+karo)$", re.I), "volume_down"),
+    (
+        re.compile(r"^(?:previous|prev|previous\s+track|pichla\s+gaana)$", re.I),
+        "previous",
+    ),
+    (
+        re.compile(
+            r"^(?:volume\s+up|increase\s+volume|awaaz\s+barhao|volume\s+barhao)$", re.I
+        ),
+        "volume_up",
+    ),
+    (
+        re.compile(
+            r"^(?:volume\s+down|decrease\s+volume|awaaz\s+kam\s+karo|volume\s+kam\s+karo)$",
+            re.I,
+        ),
+        "volume_down",
+    ),
     (re.compile(r"^(?:mute|unmute|awaaz\s+band\s+karo)$", re.I), "mute"),
 )
 _WINDOW_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -128,7 +157,10 @@ _WINDOW_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 _OPEN_PATTERNS = (
     re.compile(r"^(?:open|launch|start|play)\s+(.+)$", re.I),
-    re.compile(r"^(.+?)\s+(?:kholo|khol\s+do|open\s+karo|chalao|खोलो|खोल\s+दो|चलाओ|शुरू\s+करो)$", re.I),
+    re.compile(
+        r"^(.+?)\s+(?:kholo|khol\s+do|open\s+karo|chalao|खोलो|खोल\s+दो|चलाओ|शुरू\s+करो)$",
+        re.I,
+    ),
 )
 _DOMAIN_RE = re.compile(
     r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?:/[^\s]*)?$"
@@ -192,7 +224,11 @@ def _has_leading_open_verb(phrase: str) -> str | None:
 
 
 def _has_trailing_open_verb(phrase: str) -> str | None:
-    m = re.search(r"\s+(kholo|khol\s+do|open\s+karo|chalao|खोलो|खोल\s+दो|चलाओ|शुरू\s+करो)$", phrase, re.I)
+    m = re.search(
+        r"\s+(kholo|khol\s+do|open\s+karo|chalao|खोलो|खोल\s+दो|चलाओ|शुरू\s+करो)$",
+        phrase,
+        re.I,
+    )
     return m.group(1).lower() if m else None
 
 
@@ -209,10 +245,21 @@ def _route_single(
         return None
 
     # Handle incomplete open commands (e.g. STT cut off at "Please open").
-    if phrase.casefold() in {"open", "launch", "start", "kholo", "khol do", "open karo", "खोलो", "खोल दो"}:
+    if phrase.casefold() in {
+        "open",
+        "launch",
+        "start",
+        "kholo",
+        "khol do",
+        "open karo",
+        "खोलो",
+        "खोल दो",
+    }:
         return IntentMatch(
             tool_name="clarify",
-            arguments={"prompt": "What would you like me to open, sir? For example, 'open Chrome' or 'open YouTube'."},
+            arguments={
+                "prompt": "What would you like me to open, sir? For example, 'open Chrome' or 'open YouTube'."
+            },
         )
 
     for pattern in _LIST_TASKS_PATTERNS:
@@ -249,6 +296,47 @@ def _route_single(
                 min_level=1,
             )
 
+    # Skill & standup voice shortcuts.
+    if re.fullmatch(
+        r"(?:triage\s+my\s+tasks?|run\s+task[- ]triage|task\s+triage)", phrase, re.I
+    ):
+        return IntentMatch(tool_name="skill_run", arguments={"skill": "task-triage"})
+    if re.fullmatch(
+        r"(?:check\s+my\s+repos?(?:itories)?|repo\s+health(?:\s+check)?|run\s+repo[- ]health[- ]check)",
+        phrase,
+        re.I,
+    ):
+        return IntentMatch(
+            tool_name="skill_run", arguments={"skill": "repo-health-check"}
+        )
+    if re.fullmatch(
+        r"(?:give\s+me\s+my\s+standup|my\s+standup|run\s+standup|standup|dev\s+standup)",
+        phrase,
+        re.I,
+    ):
+        return IntentMatch(tool_name="standup", arguments={})
+
+    # Window list & screen look queries (Level 1 read-only).
+    if re.fullmatch(
+        r"(?:which\s+windows\s+are\s+open|list\s+open\s+windows|show\s+open\s+windows|open\s+windows)",
+        phrase,
+        re.I,
+    ):
+        return IntentMatch(tool_name="window_list", arguments={}, min_level=1)
+
+    if re.fullmatch(
+        r"(?:what(?:'s| is)\s+on\s+my\s+screen|look\s+at\s+my\s+screen|check\s+my\s+screen)",
+        phrase,
+        re.I,
+    ):
+        return IntentMatch(
+            tool_name="screen_look",
+            arguments={"scope": "active_window"},
+            requires_approval=True,
+            approval_prompt="Allow Friday to inspect your active window once?",
+            min_level=1,
+        )
+
     # Weather queries go to the real Open-Meteo `weather` tool (not a browser search).
     for pattern in _WEATHER_QUERY_PATTERNS:
         match = pattern.fullmatch(phrase)
@@ -256,7 +344,14 @@ def _route_single(
             named_city = ""
             if match.groups() and match.group(1):
                 named_city = _clean_weather_city(match.group(1))
-                if named_city.lower() in {"today", "tomorrow", "right now", "now", "aaj", "आज"}:
+                if named_city.lower() in {
+                    "today",
+                    "tomorrow",
+                    "right now",
+                    "now",
+                    "aaj",
+                    "आज",
+                }:
                     named_city = ""
             resolved_city = named_city or city.strip()
             return IntentMatch(
@@ -335,10 +430,11 @@ def _route_single(
                 tool_name="open_app",
                 arguments={"kind": "url", "target": web_url},
             )
-        if folded in _APP_ALIASES:
+        if normalized_alias in _APP_ALIASES:
+            clean_target = re.sub(r"^the\s+", "", target, flags=re.I).strip()
             return IntentMatch(
                 tool_name="open_app",
-                arguments={"kind": "app", "target": target},
+                arguments={"kind": "app", "target": clean_target},
             )
         if folder_aliases and normalized_alias in {
             k.strip().casefold().removeprefix("the ").strip() for k in folder_aliases
@@ -502,9 +598,17 @@ def format_tool_outcome(
     if success:
         if intent.tool_name in {"open_app", "open_file"}:
             return f"Opened {target}, {honorific}.", action_log
-        if intent.tool_name in {"open_url", "media_control", "window_control", "weather"}:
+        if intent.tool_name in {
+            "open_url",
+            "media_control",
+            "window_control",
+            "weather",
+        }:
             return content, action_log
-        if intent.tool_name == "task_tracker" and intent.arguments.get("action") == "add":
+        if (
+            intent.tool_name == "task_tracker"
+            and intent.arguments.get("action") == "add"
+        ):
             return f"Added task {target}, {honorific}.", action_log
         if intent.tool_name == "task_tracker":
             return content, action_log

@@ -174,6 +174,7 @@ def run(skill_name: str, arg: tuple):
     from openjarvis.cli.ask import _build_tools
     from openjarvis.core.registry import ToolRegistry
     from openjarvis.security import setup_security
+    from openjarvis.skills.deterministic import DeterministicSkillThinkTool
     from openjarvis.tools._stubs import ToolExecutor
 
     console = Console()
@@ -199,6 +200,14 @@ def run(skill_name: str, arg: tuple):
     sec = setup_security(cfg, None, bus)
     try:
         tools = _build_tools(names, cfg, None, "")
+        manifest = mgr.resolve(skill_name)
+        if manifest.name in {"task-triage", "repo-health-check"}:
+            tools = [
+                DeterministicSkillThinkTool(manifest.name)
+                if tool.spec.name == "think"
+                else tool
+                for tool in tools
+            ]
         mgr.set_tool_executor(
             ToolExecutor(
                 tools,

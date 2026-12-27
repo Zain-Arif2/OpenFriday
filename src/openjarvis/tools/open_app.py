@@ -587,8 +587,9 @@ class OpenAppTool(BaseTool):
         seen: dict[str, str] = {}
         for name in candidates:
             seen.setdefault(name.casefold(), name)
+        # Use a strict cutoff so unrelated words (e.g. random cities) are never suggested.
         matched = difflib.get_close_matches(
-            target.strip().casefold(), list(seen.keys()), n=3, cutoff=0.45
+            target.strip().casefold(), list(seen.keys()), n=3, cutoff=0.72
         )
         return [seen[key] for key in matched]
 

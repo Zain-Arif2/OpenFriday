@@ -49,12 +49,16 @@ class _FinalModelThinkTool(ThinkTool):
 
 def run_discovered_skill(name: str, *, approved: bool = False) -> dict[str, Any]:
     """Run one SkillManager skill using the CLI's configured tool policy."""
+    from openjarvis.agents.tool_resolver import ensure_registries_populated
+
+    ensure_registries_populated()
     import openjarvis.tools  # noqa: F401
     from openjarvis.cli._tool_names import resolve_tool_names
     from openjarvis.cli.ask import _build_tools
     from openjarvis.core.config import load_config
     from openjarvis.core.registry import ToolRegistry
     from openjarvis.security import setup_security
+    from openjarvis.skills.deterministic import DeterministicSkillThinkTool
     from openjarvis.tools._stubs import ToolExecutor
 
     bus = EventBus()
@@ -104,7 +108,10 @@ def run_discovered_skill(name: str, *, approved: bool = False) -> dict[str, Any]
         or str(config.intelligence.model_chat or "").strip()
         or None
     )
-    if "think" in by_name:
+    if manifest.name in {"task-triage", "repo-health-check"} and "think" in by_name:
+        by_name["think"] = DeterministicSkillThinkTool(manifest.name)
+        tools = [by_name.get(tool.spec.name, tool) for tool in tools]
+    elif "think" in by_name:
         by_name["think"] = _FinalModelThinkTool(configured_model)
         tools = [by_name.get(tool.spec.name, tool) for tool in tools]
 
@@ -126,9 +133,17 @@ def run_discovered_skill(name: str, *, approved: bool = False) -> dict[str, Any]
         if security.audit_logger is not None:
             security.audit_logger.close()
 
+    output_steps = result.step_results
+    if manifest.name in {"task-triage", "repo-health-check"}:
+        final_step = next(
+            (item for item in reversed(output_steps) if item.tool_name == "think"),
+            None,
+        )
+        if final_step is not None:
+            output_steps = [final_step]
     output = "\n\n".join(
         str(item.content or "").strip()
-        for item in result.step_results
+        for item in output_steps
         if str(item.content or "").strip()
     )
     return {

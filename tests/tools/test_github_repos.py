@@ -40,23 +40,32 @@ def test_github_repos_formats_recent_and_stale_results(monkeypatch) -> None:
     assert kwargs["headers"]["Authorization"] == "Bearer test-token"
 
 
-def test_github_repos_requires_username(monkeypatch) -> None:
+def test_github_repos_requires_username(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("GITHUB_USER", raising=False)
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     result = GitHubReposTool().execute()
     assert not result.success
-    assert "GITHUB_USER" in result.content
+    assert "GITHUB_USER is not set" in result.content
+    assert "terminal" in result.content
 
 
-def test_github_repos_empty_username_uses_github_user(monkeypatch) -> None:
+def test_github_repos_uses_only_github_user_environment_variable(monkeypatch) -> None:
     monkeypatch.setenv("GITHUB_USER", "octocat")
     response = MagicMock()
     response.json.return_value = [_repository("fresh", 2)]
 
     with patch("openjarvis.tools.github_repos.httpx.get", return_value=response) as get:
-        result = GitHubReposTool().execute(username="")
+        result = GitHubReposTool().execute()
 
     assert result.success
     assert get.call_args.args[0] == "https://api.github.com/users/octocat/repos"
+
+
+def test_github_repos_ignores_username_parameter(monkeypatch) -> None:
+    monkeypatch.delenv("GITHUB_USER", raising=False)
+    result = GitHubReposTool().execute(username="not-from-environment")
+    assert not result.success
+    assert "GITHUB_USER is not set" in result.content
 
 
 def test_github_repos_output_includes_push_date(monkeypatch) -> None:
@@ -114,7 +123,7 @@ def test_github_repos_converts_network_errors_to_tool_results(monkeypatch) -> No
 
 @pytest.mark.parametrize("limit", [0, 31, "10", True])
 def test_github_repos_rejects_bad_limit(limit: object) -> None:
-    result = GitHubReposTool().execute(username="octocat", limit=limit)
+    result = GitHubReposTool().execute(limit=limit)
     assert not result.success
     assert "limit must" in result.content
 

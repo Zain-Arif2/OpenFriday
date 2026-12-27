@@ -1578,6 +1578,7 @@ async def desktop_audit_log(limit: int = 20):
 @router.get("/v1/friday/tools")
 async def friday_tools():
     """Return the exact tool list and capability line wired to the Friday agent."""
+    from openjarvis.agents.tool_resolver import ensure_registries_populated
     from openjarvis.core.config import load_config
     from openjarvis.core.friday_tools import (
         friday_capability_prompt,
@@ -1585,6 +1586,7 @@ async def friday_tools():
     )
     from openjarvis.tools._desktop_policy import get_effective_desktop_level
 
+    ensure_registries_populated()
     cfg = load_config()
     level = get_effective_desktop_level(cfg)
     tools = list(get_friday_tool_names(level))
@@ -1628,12 +1630,12 @@ async def daemon_status_endpoint():
         "running": running,
         "pid": pid,
         "uptime_seconds": uptime_seconds,
-        "voice_state": state.get("voice_state", "listening" if running else "paused"),
+        "voice_state": state.get("voice_state", "listening") if running else "stopped",
         "voice_floor_owner": floor_owner,
         "voice_floor_active": floor_owner != "none",
         "wake_words": wake_words,
         "detectors": {w: detector_for_wake_word(w) for w in wake_words},
-        "ram_mb": state.get("ram_mb"),
+        "ram_mb": state.get("ram_mb") if running else None,
         "last_caption": state.get("last_caption", ""),
         "last_reply": state.get("last_reply", ""),
     }
@@ -1642,17 +1644,12 @@ async def daemon_status_endpoint():
 @router.post("/v1/daemon/control")
 async def daemon_control_endpoint(request: Request):
     """Apply runtime control actions to the background voice daemon state."""
-    import subprocess
-    import sys
-
     from openjarvis.daemon.runtime import (
         claim_voice_floor,
         read_daemon_state,
         release_voice_floor,
         write_daemon_state,
     )
-    from openjarvis.core.paths import get_config_dir
-    from openjarvis.core.utils import process_alive, terminate_process
 
     try:
         body = await request.json()
@@ -1663,36 +1660,11 @@ async def daemon_control_endpoint(request: Request):
         str(body.get("action", "") if isinstance(body, dict) else "").strip().lower()
     )
     state = read_daemon_state()
-    pid_path = get_config_dir() / "voice_daemon.pid"
-    pid = None
-    try:
-        pid = int(pid_path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        pass
 
     if action == "voice_on":
-        if pid is not None and process_alive(pid):
-            state["voice_state"] = "listening"
-            write_daemon_state(state)
-            return {"ok": True, "action": action, "state": state}
-        subprocess.Popen(
-            [sys.executable, "-m", "openjarvis", "daemon", "start", "--detach"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
-        return {"ok": True, "action": action, "message": "Starting background Friday."}
+        state["voice_state"] = "listening"
     elif action == "voice_off" or action == "pause_all":
-        if pid is not None and process_alive(pid):
-            terminate_process(pid)
-        try:
-            pid_path.unlink(missing_ok=True)
-        except OSError:
-            pass
         state["voice_state"] = "paused"
-        state["running"] = False
-        state["pid"] = None
     elif action in {"page_voice_start", "page_voice_end"}:
         if action == "page_voice_start":
             ok, st = claim_voice_floor("page", ttl_seconds=15.0)
@@ -1890,6 +1862,44 @@ async def friday_command(request: Request):
         }
 
     skill_match = match_voice_skill(text, all_skills)
+
+    async def _execute_skill(skill_name: str) -> dict[str, Any]:
+        from openjarvis.skills.runtime import run_discovered_skill
+        from openjarvis.skills.voice_skills import summarize_skill_output
+
+        skill_result = await asyncio.to_thread(
+            run_discovered_skill,
+            skill_name,
+            approved=approved,
+        )
+        if skill_result.get("needs_approval"):
+            return {
+                "matched": True,
+                "needs_approval": True,
+                "approval_prompt": skill_result.get("approval_prompt"),
+                "tool_name": "skill_run",
+                "action_log": f"skill_run -> {skill_name}: awaiting approval",
+                "level": level,
+            }
+        full_output = str(skill_result.get("output") or skill_result.get("error") or "")
+        msg, details = summarize_skill_output(
+            skill_name, full_output, honorific=honorific
+        )
+        return {
+            "matched": True,
+            "needs_approval": False,
+            "success": bool(skill_result.get("ok")),
+            "tool_name": "skill_run",
+            "reply": msg,
+            "content": details,
+            "details": details,
+            "action_log": (
+                f"skill_run -> {skill_name}: "
+                f"{'ok' if skill_result.get('ok') else 'failed'}"
+            ),
+            "level": level,
+        }
+
     if skill_match.status == "ambiguous":
         opts = " or ".join(c.name for c in skill_match.candidates[:3])
         msg = f"Which skill did you mean, {honorific}: {opts}?"
@@ -1905,36 +1915,7 @@ async def friday_command(request: Request):
         }
     if skill_match.status == "matched" and skill_match.skill is not None:
         s_name = skill_match.skill.name
-        from openjarvis.skills.runtime import run_discovered_skill
-        from openjarvis.skills.voice_skills import summarize_skill_output
-
-        skill_result = await asyncio.to_thread(
-            run_discovered_skill,
-            s_name,
-            approved=approved,
-        )
-        if skill_result.get("needs_approval"):
-            return {
-                "matched": True,
-                "needs_approval": True,
-                "approval_prompt": skill_result.get("approval_prompt"),
-                "tool_name": "skill_run",
-                "action_log": f"skill_run -> {s_name}: awaiting approval",
-                "level": level,
-            }
-        full_output = str(skill_result.get("output") or skill_result.get("error") or "")
-        msg, details = summarize_skill_output(s_name, full_output, honorific=honorific)
-        return {
-            "matched": True,
-            "needs_approval": False,
-            "success": bool(skill_result.get("ok")),
-            "tool_name": "skill_run",
-            "reply": msg,
-            "content": details,
-            "details": details,
-            "action_log": f"skill_run -> {s_name}: {'ok' if skill_result.get('ok') else 'failed'}",
-            "level": level,
-        }
+        return await _execute_skill(s_name)
 
     intents = route_intents(text, folder_aliases=folder_aliases, city=city)
     if not intents:
@@ -1998,18 +1979,7 @@ async def friday_command(request: Request):
             ).execute(**intent.arguments)
         elif intent.tool_name == "skill_run":
             skill_name = str(intent.arguments.get("skill", "")).strip()
-            msg = f"Running skill '{skill_name}', {honorific}."
-            return {
-                "matched": True,
-                "needs_approval": False,
-                "success": True,
-                "tool_name": "skill_run",
-                "reply": msg,
-                "content": msg,
-                "action_log": f"skill_run -> {skill_name}: ok",
-                "action_logs": [f"skill_run -> {skill_name}: ok"],
-                "level": level,
-            }
+            return await _execute_skill(skill_name)
         elif intent.tool_name == "standup":
 
             def _run_standup() -> str:

@@ -71,7 +71,7 @@ def test_standup_speaks_by_default() -> None:
 
     assert result.exit_code == 0, result.output
     speak.assert_called_once()
-    assert speak.call_args.args[0] == "A short standup."
+    assert speak.call_args.args[0] == "Here is your standup, sir. A short standup."
 
 
 def test_standup_quiet_suppresses_banner() -> None:
@@ -125,4 +125,3 @@ def test_standup_schedule_is_idempotent_and_unschedule_cleans_up(tmp_path) -> No
         again = CliRunner().invoke(cli, ["standup", "unschedule"])
         assert again.exit_code == 0, again.output
         assert "No active dev_standup schedule found." in again.output
-

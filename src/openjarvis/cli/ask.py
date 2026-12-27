@@ -597,10 +597,13 @@ def _run_agent(
     import inspect as _inspect
 
     if "prompt_builder" in _inspect.signature(agent_cls.__init__).parameters:
+        from openjarvis.core.persona import build_persona_prompt
         from openjarvis.prompt.builder import SystemPromptBuilder
 
+        persona_prompt = build_persona_prompt(config)
+        agent_template = persona_prompt or (config.agent.default_system_prompt or "")
         agent_kwargs["prompt_builder"] = SystemPromptBuilder(
-            agent_template=config.agent.default_system_prompt or "",
+            agent_template=agent_template,
             memory_files_config=memory_files_config or config.memory_files,
             system_prompt_config=config.system_prompt,
             skill_catalog_xml=skill_catalog_xml,

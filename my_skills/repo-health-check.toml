@@ -11,5 +11,5 @@ output_key = "repo_report"
 
 [[skill.steps]]
 tool_name = "think"
-arguments_template = '{"thought": "From this repository report, name the 3 repositories needing attention and give one practical next action for each: {repo_report}"}'
+arguments_template = '{"thought": "{repo_report}"}'
 output_key = "attention_plan"

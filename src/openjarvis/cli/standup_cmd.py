@@ -10,7 +10,6 @@ from rich.console import Console
 
 from openjarvis.cli._banner import print_cli_banner
 
-
 DEFAULT_STANDUP_CRON = "0 9 * * 1-5"
 DEFAULT_STANDUP_PROMPT = "standup"
 DEFAULT_STANDUP_AGENT = "dev_standup"
@@ -91,8 +90,15 @@ def standup(
         console.print(f"[dim]Elapsed: {time.perf_counter() - started:.2f}s[/dim]")
     if not no_speak and briefing.strip():
         from openjarvis.cli._voice_chat import VoiceSession, speak
+        from openjarvis.core.config import load_config
+        from openjarvis.core.persona import persona_settings, spoken_standup_line
 
-        speak(briefing, console, VoiceSession())
+        cfg = load_config()
+        enabled, _user_name, honorific, _brevity = persona_settings(cfg)
+        spoken_text = (
+            spoken_standup_line(briefing, honorific=honorific) if enabled else briefing
+        )
+        speak(spoken_text, console, VoiceSession())
 
 
 @standup.command("schedule")
@@ -119,8 +125,7 @@ def standup_schedule(cron_expr: str, timezone: str) -> None:
         existing = [
             t
             for t in sched.list_tasks()
-            if t.agent == DEFAULT_STANDUP_AGENT
-            and t.status in {"active", "paused"}
+            if t.agent == DEFAULT_STANDUP_AGENT and t.status in {"active", "paused"}
         ]
         replaced = 0
         for old in existing:
@@ -160,8 +165,7 @@ def standup_unschedule() -> None:
         existing = [
             t
             for t in sched.list_tasks()
-            if t.agent == DEFAULT_STANDUP_AGENT
-            and t.status in {"active", "paused"}
+            if t.agent == DEFAULT_STANDUP_AGENT and t.status in {"active", "paused"}
         ]
         if not existing:
             console.print("[dim]No active dev_standup schedule found.[/dim]")

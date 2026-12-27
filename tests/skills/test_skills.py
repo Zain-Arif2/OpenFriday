@@ -147,6 +147,55 @@ class TestSkillExecutor:
         assert EventType.SKILL_EXECUTE_START in event_types
         assert EventType.SKILL_EXECUTE_END in event_types
 
+    def test_render_template_escapes_special_chars_and_round_trips(self):
+        import json
+
+        original = 'line1\nline2\t"quoted"\npath\\to\\file\ncafé — 🚀'
+        rendered = SkillExecutor._render_template(
+            '{"thought": "Tasks: {open_tasks}"}',
+            {"open_tasks": original},
+        )
+        parsed = json.loads(rendered)
+        assert parsed == {"thought": f"Tasks: {original}"}
+
+    def test_render_template_non_strings_and_missing_keys(self):
+        import json
+
+        rendered = SkillExecutor._render_template(
+            '{"count": {n}, "flag": {ok}, "items": {xs}, "keep": "{missing}"}',
+            {"n": 3, "ok": True, "xs": ["a", "b"]},
+        )
+        parsed = json.loads(rendered)
+        assert parsed == {
+            "count": 3,
+            "flag": True,
+            "items": ["a", "b"],
+            "keep": "{missing}",
+        }
+
+    def test_multiline_step_output_passes_through_tool_executor(self):
+        executor = self._make_executor()
+        multiline = 'task1: "alpha"\ntask2:\tbeta\\gamma\ntask3: café'
+        manifest = SkillManifest(
+            name="multiline_skill",
+            steps=[
+                SkillStep(
+                    tool_name="echo",
+                    arguments_template='{"text": "{raw}"}',
+                    output_key="step1",
+                ),
+                SkillStep(
+                    tool_name="echo",
+                    arguments_template='{"text": "Summary: {step1}"}',
+                    output_key="step2",
+                ),
+            ],
+        )
+        result = executor.run(manifest, initial_context={"raw": multiline})
+        assert result.success, result.step_results
+        assert result.context["step1"] == multiline
+        assert result.context["step2"] == f"Summary: {multiline}"
+
 
 class TestSkillExecutorCapabilities:
     def _manifest(self):
