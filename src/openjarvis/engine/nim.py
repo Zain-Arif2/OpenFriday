@@ -67,6 +67,13 @@ class NIMEngine(InferenceEngine):
             headers=headers,
         )
 
+    def can_serve(self, model: str) -> bool:
+        """Never claim OpenRouter-routed or ``:free`` models for NVIDIA NIM."""
+        folded = (model or "").strip().lower()
+        if folded.startswith("openrouter/") or folded.endswith(":free"):
+            return False
+        return super().can_serve(model)
+
     def _get_headers(self) -> Dict[str, str]:
         """Get headers for requests, including auth if configured."""
         headers = {}

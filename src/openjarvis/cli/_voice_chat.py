@@ -299,7 +299,12 @@ def speak(text: str, console: Any, session: VoiceSession | None = None) -> None:
         console.print(f"[red]Invalid speech config: {_terminal_safe_text(exc)}[/red]")
         return
 
-    chunks = _split_for_speech(text)
+    from openjarvis.core.persona import strip_markdown_for_speech
+
+    spoken = strip_markdown_for_speech(text)
+    if not spoken:
+        return
+    chunks = _split_for_speech(spoken)
     while (backend := active_session.get_tts_backend()) is not None:
         try:
             if getattr(backend, "backend_id", "") == "openrouter_tts":

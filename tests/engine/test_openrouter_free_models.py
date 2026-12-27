@@ -199,3 +199,54 @@ def test_resolve_default_cloud_model_prefers_env(tmp_path: Path, monkeypatch) ->
     assert model_id == "openrouter/env-model:free"
     assert source == "FRIDAY_CLOUD_MODEL"
 
+
+def test_to_openrouter_model_id_preserves_free_and_dedups_prefix() -> None:
+    from openjarvis.engine.openrouter_free_models import to_openrouter_model_id
+
+    assert (
+        to_openrouter_model_id("nvidia/nemotron-3-ultra-550b-a55b:free")
+        == "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+    )
+    assert (
+        to_openrouter_model_id("openrouter/openrouter/google/gemma-3-27b-it:free")
+        == "openrouter/google/gemma-3-27b-it:free"
+    )
+    assert to_openrouter_model_id("openrouter/auto") == "openrouter/auto"
+
+
+def test_assert_free_model_id_refuses_paid_models() -> None:
+    from openjarvis.engine.openrouter_free_models import (
+        FreeModel,
+        assert_free_model_id,
+    )
+
+    catalog = [
+        *filter_free_models(SAMPLE_PAYLOAD),
+        FreeModel(
+            id="nvidia/nemotron-3-ultra-550b-a55b:free",
+            context_length=131072,
+            tools=True,
+        ),
+    ]
+    assert (
+        assert_free_model_id("nvidia/nemotron-3-ultra-550b-a55b:free", catalog=catalog)
+        == "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+    )
+    assert (
+        assert_free_model_id("acme/zero-price", catalog=catalog)
+        == "openrouter/acme/zero-price"
+    )
+    with pytest.raises(ValueError, match="Refused non-free model"):
+        assert_free_model_id("openai/gpt-4o", catalog=catalog)
+    with pytest.raises(ValueError, match="not in the free OpenRouter catalog"):
+        assert_free_model_id("does/not-exist:free", catalog=catalog)
+
+
+def test_nim_engine_never_claims_openrouter_or_free_models() -> None:
+    from openjarvis.engine.nim import NIMEngine
+
+    engine = NIMEngine(host="https://integrate.api.nvidia.com")
+    assert engine.can_serve("openrouter/nvidia/nemotron-3-ultra-550b-a55b:free") is False
+    assert engine.can_serve("nvidia/nemotron-3-ultra-550b-a55b:free") is False
+
+

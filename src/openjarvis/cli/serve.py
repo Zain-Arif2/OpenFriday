@@ -509,14 +509,30 @@ def serve(
                 # in by explicitly naming and forwarding the kwarg.
                 import inspect as _inspect
 
-                # Keep GUI tool-enabled turns on the orchestrator, with a
-                # compact OpenFriday identity prompt instead of stale persona
-                # text inherited from an existing user config.
+                from openjarvis.core.persona import (
+                    build_persona_prompt,
+                    compose_system_prompt,
+                )
+
+                persona_prompt = build_persona_prompt(config)
+
+                # Keep GUI tool-enabled turns on the orchestrator, with
+                # Friday's single-source-of-truth persona placed first and
+                # tool instructions preserved after.
                 if agent_key == "orchestrator":
-                    agent_kwargs["system_prompt"] = (
-                        "You are Friday, the assistant of OpenFriday. Be concise, "
-                        "accurate, and use enabled tools when they help. Do not "
-                        "claim to run locally when using a cloud model."
+                    from openjarvis.core.persona import capability_line
+                    from openjarvis.tools._desktop_policy import (
+                        get_effective_desktop_level,
+                    )
+
+                    lvl = get_effective_desktop_level(config)
+                    tool_names = [t.spec.name for t in (agent_kwargs.get("tools") or [])]
+                    tool_hint = (
+                        capability_line(tool_names, desktop_level=lvl)
+                        + " Do not claim to run locally when using a cloud model."
+                    )
+                    agent_kwargs["system_prompt"] = compose_system_prompt(
+                        persona_prompt, tool_hint
                     )
 
                 if (
@@ -527,7 +543,8 @@ def serve(
                     from openjarvis.prompt.builder import SystemPromptBuilder
 
                     agent_kwargs["prompt_builder"] = SystemPromptBuilder(
-                        agent_template=config.agent.default_system_prompt or "",
+                        agent_template=persona_prompt
+                        or (config.agent.default_system_prompt or ""),
                         memory_files_config=config.memory_files,
                         system_prompt_config=config.system_prompt,
                     )

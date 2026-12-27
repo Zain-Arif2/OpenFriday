@@ -251,6 +251,54 @@ def test_safe_debug_mode_logs_provider_reason_and_allowlisted_headers(caplog):
     assert "body_bytes=" in caplog.text
 
 
+def test_402_error_hides_raw_body_and_headers():
+    backend = OpenRouterTTSBackend(api_key="mock-secret")
+    response = httpx.Response(
+        402,
+        json={"error": {"message": "This request requires at least $0.50 in balance"}},
+        headers={
+            "X-Generation-Id": "gen-402-hidden",
+            "CF-RAY": "ray-402-hidden",
+        },
+    )
+    with patch(
+        "openjarvis.speech.openrouter_tts.post_with_retry", return_value=response
+    ):
+        with pytest.raises(RuntimeError) as error:
+            backend.synthesize("hello")
+    msg = str(error.value)
+    assert "OpenRouter audio needs paid credits - using free voice instead." in msg
+    assert "$0.50" not in msg
+    assert "gen-402-hidden" not in msg
+    assert "ray-402-hidden" not in msg
+    assert "response headers" not in msg
+
+
+def test_sanitize_error_detail_strips_headers_ids_and_token_urls():
+    from openjarvis.speech._openrouter_speech import sanitize_error_detail
+
+    raw = (
+        "Failed at https://example.com/audio?token=secret123 cf-ray=abc "
+        "x-generation-id=gen-1 x-request-id=req-2; "
+        "response headers: content-type=application/json"
+    )
+    cleaned = sanitize_error_detail(raw)
+    assert "secret123" not in cleaned
+    assert "cf-ray" not in cleaned
+    assert "gen-1" not in cleaned
+    assert "req-2" not in cleaned
+    assert "response headers" not in cleaned
+
+
+def test_tts_backend_order_never_auto_selects_openrouter():
+    from openjarvis.speech._tts_discovery import TTS_BACKEND_ORDER
+
+    assert "openrouter_tts" not in TTS_BACKEND_ORDER
+    assert TTS_BACKEND_ORDER[0] == "kokoro"
+    assert "edge_tts" in TTS_BACKEND_ORDER
+    assert "sapi" in TTS_BACKEND_ORDER
+
+
 def test_safe_debug_mode_reports_empty_provider_response_body(caplog):
     response = httpx.Response(400, content=b"")
     with (

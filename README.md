@@ -75,8 +75,7 @@ Set these environment variables when needed:
 
 | Variable | Purpose |
 |---|---|
-| `GITHUB_USER` | Default username for `github_repos` when the tool call does not provide one. |
-| `GITHUB_TOKEN` | Optional GitHub bearer token for higher API limits or private account access. Read from the environment; do not commit it. |
+| `GITHUB_USER` | Username used by `github_repos` and `repo-health-check`. |
 | `OPENJARVIS_HOME` | Optional override for OpenFriday's config, task, and user skill directory. |
 | `JARVIS_NUM_CTX` | Optional Ollama context override; the Friday preset defaults to 4096 tokens. |
 | `FRIDAY_DESKTOP_LEVEL` | Desktop capability level. Level 0 disables desktop opening; the preset uses level 1. |
@@ -84,6 +83,17 @@ Set these environment variables when needed:
 | `FRIDAY_ASK_BEFORE_RISKY` | Risky actions always require approval; this requirement cannot be disabled. |
 
 The task list is stored in `tasks.json` under the configured OpenFriday data directory. GitHub requests use the GitHub API and need internet access.
+
+Set the GitHub username in your terminal before starting Friday:
+
+```powershell
+$env:GITHUB_USER = "your-github-username"
+```
+
+In macOS/Linux shells, use `export GITHUB_USER="your-github-username"`. The repository skills use only this environment variable and do not need a GitHub token for public repositories. Voice audio and voice-chat text are sent to Groq; ElevenLabs receives text for speech synthesis. Keep all service keys in the server process environment; they are not sent to the browser or written to files.
+
+The voice service environment variable names are `GROQ_API_KEY`,
+`ELEVENLABS_API_KEY`, and `ELEVENLABS_VOICE_ID`.
 
 ### OpenRouter cloud inference
 
@@ -166,17 +176,21 @@ Sample prompts:
 - `what's on my task list` -> leads with status, then one useful next step.
 - `aaj ke kaam kya hain` -> replies in Roman Urdu with the same calm tone.
 
-### Voice fallback (free by default)
+### Voice services
 
-On `/friday`, OpenFriday uses **free browser-native voice by default** — no API key or paid credits required:
-- **TTS (replies & greeting):** Browser `speechSynthesis`, waiting for `voiceschanged` and preferring an `en-GB` male voice (`Google UK English Male`, `Microsoft Ryan/George`) with fallback to any English voice. Replies are split into sentences and chunked to avoid the Chrome 15-second cutoff bug. Use the gear icon in `/friday` to pick a voice, rate, and pitch; speaker mute state persists in `localStorage`.
-- **STT (microphone):** Browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) with interim live text. Language defaults to `en-US` and can be switched to `en-IN` or `ur-PK` in the voice settings popover. If Web Speech API is unsupported, it falls back to server `faster-whisper`.
-- **No paid calls by default:** `/friday` does not request `/v1/speech/*` unless you explicitly enable *Use server audio* in the voice settings popover.
+`/friday` records only after you press Space or the mic/orb button. The local
+daemon detects the “Friday” wake word locally; only audio after that wake is
+sent for transcription. Recording ends after speech is followed by silence.
+Transcription uses Groq Whisper `whisper-large-v3-turbo`; voice-chat text goes
+to a chat model discovered through Groq's models API. If Groq fails or reaches a
+limit, OpenFriday shows one fallback notice and uses the configured local speech
+recognizer or local chat engine.
 
-`speech.backend` stays `"auto"` by default with free-first priority; `openrouter_tts` is never auto-selected. To opt into **OpenRouter audio** later (requires an OpenRouter account with **$0.50+ balance**):
-1. Set `OPENROUTER_API_KEY` in the server environment.
-2. Enable *Use server audio* in `/friday` voice settings (or explicitly configure `speech.tts_backend = "openrouter_tts"`).
-3. If OpenRouter returns HTTP 402, OpenFriday switches back to free voice for the session and displays one short toast: `OpenRouter audio needs paid credits - using free voice instead`.
+Replies are spoken through the configured ElevenLabs voice first, then the
+female `en-US-AriaNeural` Edge voice, then a female browser or Windows SAPI
+voice. The configured ElevenLabs voice ID must identify a female voice; Friday
+does not select a male default. Skills such as `task-triage` and
+`repo-health-check` remain deterministic and do not call a model.
 
 ## Try it
 
@@ -264,7 +278,7 @@ OpenFriday can open allowlisted desktop targets through the existing `open_app` 
 
 ## Assistant UI
 
-The chat orb uses Friday’s existing voice and chat events: idle is ready, listening means the microphone is recording, thinking means a chat request is in flight, speaking means TTS audio is playing, error briefly marks a failed request, and offline dims the orb when configured voice output is unavailable. Reduced-motion mode shows a static glow. Audio level samples are held in memory only; the orb does not record or send audio.
+The chat orb uses Friday’s voice and chat events: idle is ready, listening means the microphone is recording, thinking means a chat request is in flight, speaking means TTS audio is playing, error briefly marks a failed request, and offline dims the orb when configured voice output is unavailable. Reduced-motion mode shows a static glow. Audio level samples stay in memory; audio is sent for transcription only after a local wake or explicit Space/mic action.
 
 In the web GUI, hold Space while the page (not a text field) is focused, or hold the microphone button, then release to transcribe and send. The binding can be changed in Settings. A browser page cannot capture a global hotkey; on Windows, `friday talk` uses global Ctrl+Alt+Space. Speech requires the configured server STT/TTS backends and microphone permission. Desktop permission settings shown in the web UI are local preferences; `FRIDAY_DESKTOP_LEVEL` and server policy remain authoritative. Risk confirmation stays on. Telemetry remains off unless explicitly enabled in its existing separate opt-in.
 
@@ -272,25 +286,9 @@ To refresh the orb after an update, press Ctrl+F5. If an older PWA shell remains
 
 ## Friday mode
 
-Friday mode is a full-screen voice-first view at `http://127.0.0.1:8000/friday`. Open it with the **Friday mode** button in chat; exit with Esc or the back button. The Speech settings include **Open in Friday mode by default** (off by default). Friday mode shares the active chat session and uses the same model, streaming, microphone, and speech backends as normal chat.
+Friday mode is a full-screen voice-first view at `http://127.0.0.1:8000/friday`. Open it with the **Friday mode** button in chat; exit with Esc or the back button. The Speech settings include **Open in Friday mode by default** (off by default). Friday mode shares the active chat session and uses the Groq voice-chat path, microphone, and speech backends described above.
 
-Hold Space (or the configured push-to-talk key) or hold the orb to record; release to transcribe and send. The microphone is active only while held. Voice turns appear in the shared chat for the current app session but are not added to activity logs or saved in localStorage; raw audio is never saved. Browser pages cannot capture global hotkeys. “Hello Friday” wake-word listening is available only in the CLI/desktop wake loop, not in this browser view. Microphone and speaker controls are at the top right. Voice input needs a configured STT backend and browser microphone permission; spoken replies need a configured TTS backend.
-
-## Voice with OpenRouter
-
-OpenRouter provides cloud speech input and output using `OPENROUTER_API_KEY` in the API server environment. The default TTS model is `google/gemini-3.8-flash-lite-tts` (Kore voice, PCM output); the default STT model is `openai/whisper-1`. Override them with `OPENROUTER_TTS_MODEL` and `OPENROUTER_STT_MODEL`. Current models are listed at `https://openrouter.ai/api/v1/audio/speech/models` and `https://openrouter.ai/api/v1/audio/transcriptions/models`.
-
-Install with `uv sync --extra dev --extra server --extra speech --extra inference-cloud`. Set `[speech] tts_backend = "openrouter_tts"` and `[speech] backend = "openrouter"` to force OpenRouter. Automatic discovery keeps local Faster Whisper and Kokoro first. Provider pricing varies and cloud speech adds network latency. Audio and transcripts are held in memory only, not saved or logged. Continuous wake-word listening requires local STT; use push-to-talk or the GUI mic button for cloud STT. The CLI shows a notice before using OpenRouter speech. Run `uv run friday voice test` to synthesize/play a sample, or add `--mic` to record and transcribe three seconds.
-
-Troubleshooting: 401 means check the key in the server terminal; 402 means the account has no available credits; 404 means the configured model ID was not found. For 400, `friday voice test` prints OpenRouter's safe provider message and model/format context. If port 8000 is busy, inspect it with `Get-NetTCPConnection -LocalPort 8000 -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess`.
-
-PowerShell request equivalent (the key stays in the environment variable and is not printed):
-
-```powershell
-$body = @{ model = "google/gemini-3.8-flash-lite-tts"; input = "Hello, I am Friday."; voice = "Kore"; instructions = "warm and friendly"; response_format = "pcm" } | ConvertTo-Json
-$audio = Invoke-RestMethod -Uri "https://openrouter.ai/api/v1/audio/speech" -Method Post -Headers @{ Authorization = "Bearer $env:OPENROUTER_API_KEY" } -ContentType "application/json" -Body $body
-"Received $($audio.Length) audio bytes"
-```
+Press Space or the mic/orb button to record; recording ends after speech is followed by silence. Voice turns appear in the shared chat for the current app session but are not added to activity logs or saved in localStorage; raw audio is not saved. Browser pages cannot capture global hotkeys. Local “Friday” wake detection is provided by the running voice daemon; the page shows its status. Microphone and speaker controls are at the top right.
 
 ## More detail
 

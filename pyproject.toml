@@ -205,6 +205,15 @@ speech = [
     "soundfile>=0.12",
 ]
 speech-deepgram = ["deepgram-sdk>=3.0"]
+daemon = [
+    "openwakeword>=0.6",
+    "vosk>=0.3.45",
+    "pystray>=0.19",
+    "pillow>=10.0",
+    "edge-tts>=6.1",
+    "pynput>=1.7",
+    "webrtcvad-wheels>=2.0.14",
+]
 eval-wandb = ["wandb>=0.17"]
 eval-sheets = ["gspread>=6.0", "google-auth>=2.0"]
 mining-pearl-cpu = [

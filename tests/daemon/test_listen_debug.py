@@ -21,7 +21,9 @@ from openjarvis.daemon.pipeline import (
 
 def _int16_frame(amplitude: int, samples: int = 480) -> bytes:
     """Create a synthetic little-endian int16 PCM frame."""
-    return b"".join(int(amplitude).to_bytes(2, "little", signed=True) for _ in range(samples))
+    return b"".join(
+        int(amplitude).to_bytes(2, "little", signed=True) for _ in range(samples)
+    )
 
 
 def test_vad_threshold_triggers_on_normal_speech_peak() -> None:
@@ -35,7 +37,9 @@ def test_vad_threshold_triggers_on_normal_speech_peak() -> None:
     # Speaking peak ~0.19 (~6225 int16) easily triggers speech.
     loud = _int16_frame(6225)
     assert EnergyVADGate.peak_energy(loud) == pytest.approx(6225 / 32768.0, rel=1e-3)
-    vad = EnergyVADGate(threshold=threshold, silence_frames_to_end=2, min_speech_frames=1)
+    vad = EnergyVADGate(
+        threshold=threshold, silence_frames_to_end=2, min_speech_frames=1
+    )
     assert vad.process(quiet) == "silence"
     assert vad.process(loud) == "speech"
     assert vad.process(quiet) == "speech"
@@ -150,3 +154,35 @@ def test_cli_listen_debug_prints_live_diagnostics_without_writing_disk(
     # Privacy: never save audio or transcripts to disk.
     assert list(tmp_path.iterdir()) == []
 
+
+def test_bare_wake_word_in_follow_up_does_not_loop_as_command() -> None:
+    import queue
+
+    from openjarvis.daemon.pipeline import VoiceDaemonController, capture_command_audio
+
+    ctrl = VoiceDaemonController(follow_up_seconds=20.0, cooldown_seconds=1.0)
+    first = ctrl.handle_transcript("friday", now=10.0)
+    assert first["action"] == "wake_prompt"
+
+    # Trailing Vosk final="friday" inside follow-up window must be ignored.
+    dup = ctrl.handle_transcript("friday", now=10.3)
+    assert dup["action"] == "ignored"
+    assert dup["reason"] == "bare_wake_in_follow_up"
+
+    # A real command inside follow-up still passes through.
+    real = ctrl.handle_transcript("open chrome", now=12.0)
+    assert real["action"] == "command"
+    assert real["command"] == "open chrome"
+
+    # capture_command_audio stops after silence frames and stays in memory.
+    q: queue.Queue[bytes] = queue.Queue()
+    loud = _int16_frame(6000)
+    quiet = _int16_frame(10)
+    for _ in range(4):
+        q.put(loud)
+    for _ in range(10):
+        q.put(quiet)
+    captured = capture_command_audio(
+        q, vad_threshold=0.008, silence_seconds=0.15, max_seconds=2.0
+    )
+    assert len(captured) > 0

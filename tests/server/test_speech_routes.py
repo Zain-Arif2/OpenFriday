@@ -31,11 +31,12 @@ def mock_speech_backend():
 
 
 @pytest.fixture
-def app_with_speech(mock_speech_backend):
+def app_with_speech(mock_speech_backend, monkeypatch):
     from fastapi import FastAPI
 
     from openjarvis.server.api_routes import speech_router
 
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     app = FastAPI()
     app.state.speech_backend = mock_speech_backend
     app.include_router(speech_router)
@@ -58,6 +59,49 @@ def test_transcribe_endpoint(client, mock_speech_backend):
     assert data["language"] == "en"
     assert data["confidence"] == 0.95
     assert data["duration_seconds"] == 1.5
+    assert data["fallback_notice"]
+
+
+def test_transcribe_prefers_groq_when_configured(
+    client, mock_speech_backend, monkeypatch
+):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    expected = TranscriptionResult(text="Groq transcript", language="en")
+
+    with patch(
+        "openjarvis.speech.groq.GroqWhisperSTTBackend.transcribe",
+        return_value=expected,
+    ):
+        response = client.post(
+            "/v1/speech/transcribe",
+            files={"file": ("test.wav", b"audio", "audio/wav")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["text"] == "Groq transcript"
+    assert response.json()["fallback_notice"] is None
+    mock_speech_backend.transcribe.assert_not_called()
+
+
+def test_transcribe_falls_back_to_local_after_groq_failure(
+    client, mock_speech_backend, monkeypatch
+):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+
+    with patch(
+        "openjarvis.speech.groq.GroqWhisperSTTBackend.transcribe",
+        side_effect=RuntimeError("provider unavailable"),
+    ):
+        response = client.post(
+            "/v1/speech/transcribe",
+            files={"file": ("test.wav", b"audio", "audio/wav")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["text"] == "Hello world"
+    assert response.json()["fallback_notice"] == (
+        "Groq transcription is unavailable; using the local speech recognizer."
+    )
 
 
 def test_transcribe_endpoint_offloads_backend_work(client, mock_speech_backend):
@@ -157,6 +201,54 @@ def test_health_endpoint_includes_unavailable_reason(client, mock_speech_backend
     data = response.json()
     assert data["available"] is False
     assert data["reason"] == "Install with: uv sync --extra desktop"
+
+
+def test_friday_voice_chat_returns_discovered_groq_model(monkeypatch):
+    from fastapi import FastAPI
+
+    from openjarvis.server.api_routes import speech_router
+
+    app = FastAPI()
+    app.include_router(speech_router)
+    with patch(
+        "openjarvis.speech.groq.groq_chat_completion",
+        return_value=("A concise answer.", "meta-llama/verified-model"),
+    ):
+        response = TestClient(app).post("/v1/speech/chat", json={"text": "Hi there"})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "reply": "A concise answer.",
+        "model": "meta-llama/verified-model",
+        "fallback_notice": None,
+    }
+
+
+def test_friday_voice_chat_uses_local_engine_fallback(monkeypatch):
+    from fastapi import FastAPI
+
+    from openjarvis.server.api_routes import speech_router
+
+    app = FastAPI()
+    app.include_router(speech_router)
+    app.state.engine = SimpleNamespace(
+        generate=lambda messages, **kwargs: {
+            "content": "Local response.",
+            "model": "ollama/test",
+        }
+    )
+    app.state.model = "ollama/test"
+    with patch(
+        "openjarvis.speech.groq.groq_chat_completion",
+        side_effect=RuntimeError("provider unavailable"),
+    ):
+        response = TestClient(app).post("/v1/speech/chat", json={"text": "Hi there"})
+
+    assert response.status_code == 200
+    assert response.json()["reply"] == "Local response."
+    assert response.json()["fallback_notice"] == (
+        "Groq is unavailable; using the configured local model."
+    )
 
 
 def test_health_no_backend():
@@ -463,3 +555,95 @@ def test_voice_id_not_reused_across_backends(mock_tts_backend):
 
     # Backend is mock_tts, not the configured kokoro, so bm_george must not leak.
     assert mock_tts_backend.synthesize.call_args.kwargs["voice_id"] != "bm_george"
+
+
+def test_friday_tts_requires_the_environment_voice_id(monkeypatch):
+    from fastapi import FastAPI
+
+    from openjarvis.server.api_routes import speech_router
+    from openjarvis.speech.tts import TTSResult
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID", "configured-female-voice")
+    calls = {}
+
+    class FakeElevenLabs:
+        def __init__(self, **kwargs):
+            calls["constructor"] = kwargs
+
+        def synthesize(self, text, **kwargs):
+            calls["synthesis"] = (text, kwargs)
+            return TTSResult(
+                audio=b"female-audio",
+                format="mp3",
+                voice_id=kwargs["voice_id"],
+            )
+
+    app = FastAPI()
+    app.include_router(speech_router)
+    with patch(
+        "openjarvis.speech.elevenlabs_tts.ElevenLabsTTSBackend",
+        FakeElevenLabs,
+    ):
+        response = TestClient(app).post(
+            "/v1/speech/friday-synthesize",
+            json={"text": "Hello"},
+        )
+
+    assert response.status_code == 200
+    assert response.content == b"female-audio"
+    assert calls["constructor"]["voice_id"] == "configured-female-voice"
+    assert calls["synthesis"][1]["voice_id"] == "configured-female-voice"
+
+
+def test_friday_tts_falls_back_to_female_edge_voice(monkeypatch):
+    from fastapi import FastAPI
+
+    from openjarvis.server.api_routes import speech_router
+    from openjarvis.speech.tts import TTSResult
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID", "configured-female-voice")
+    calls = {}
+
+    class FailingElevenLabs:
+        def __init__(self, **kwargs):
+            pass
+
+        def synthesize(self, text, **kwargs):
+            raise RuntimeError("limit reached")
+
+    class FakeEdgeTTS:
+        def __init__(self, *, voice):
+            calls["voice"] = voice
+
+        def health(self):
+            return True
+
+        def synthesize(self, text, **kwargs):
+            return TTSResult(
+                audio=b"edge-audio",
+                format="mp3",
+                voice_id=kwargs["voice_id"],
+            )
+
+    app = FastAPI()
+    app.include_router(speech_router)
+    with (
+        patch(
+            "openjarvis.speech.elevenlabs_tts.ElevenLabsTTSBackend",
+            FailingElevenLabs,
+        ),
+        patch("openjarvis.speech.edge_tts_backend.EdgeTTSBackend", FakeEdgeTTS),
+    ):
+        response = TestClient(app).post(
+            "/v1/speech/friday-synthesize",
+            json={"text": "Hello"},
+        )
+
+    assert response.status_code == 200
+    assert response.content == b"edge-audio"
+    assert calls["voice"] == "en-US-AriaNeural"
+    assert response.headers["x-fallback-notice"] == (
+        "ElevenLabs is unavailable; using female Edge TTS."
+    )

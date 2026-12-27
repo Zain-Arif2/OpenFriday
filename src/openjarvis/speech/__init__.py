@@ -8,7 +8,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 # Optional STT backends — each registers itself via @SpeechRegistry.register()
-for _mod in ("faster_whisper", "openai_whisper", "deepgram", "openrouter_stt"):
+for _mod in ("faster_whisper", "openai_whisper", "deepgram", "openrouter_stt", "groq"):
     try:
         importlib.import_module(f".{_mod}", __name__)
     except ImportError as _exc:

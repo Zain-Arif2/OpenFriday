@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import collections
 import importlib.util
+import io
 import json
 import math
 import os
 import re
+import tempfile
 import threading
 import time
+import wave
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +31,7 @@ from openjarvis.core.paths import get_config_dir
 from openjarvis.daemon.wake_word import (
     DEFAULT_WAKE_WORDS,
     WakeCooldown,
+    is_exit_phrase,
     is_interrupt_phrase,
     is_sleep_phrase,
     match_wake_word,
@@ -52,7 +56,9 @@ _NO_WORDS: frozenset[str] = frozenset(
 def sanitize_log_line(text: str) -> str:
     """Strip secrets, bearer tokens, and long key-like strings from daemon logs."""
     cleaned = re.sub(r"(?i)bearer\s+[a-z0-9._~+/-]+=*", "Bearer [redacted]", str(text))
-    cleaned = re.sub(r"(?i)\b(?:sk-or|sk|or-v1)-[a-z0-9_-]{8,}", "[redacted-key]", cleaned)
+    cleaned = re.sub(
+        r"(?i)\b(?:sk-or|sk|or-v1)-[a-z0-9_-]{8,}", "[redacted-key]", cleaned
+    )
     cleaned = re.sub(
         r"(?i)(?:api[_-]?key|token|password|secret)\s*[:=]\s*[^\s,;]+",
         "[redacted]",
@@ -160,7 +166,9 @@ class MemoryRingBuffer:
     """Fixed-size in-memory ring buffer for PCM frames (never writes to disk)."""
 
     def __init__(self, max_frames: int = 100) -> None:
-        self._frames: collections.deque[bytes] = collections.deque(maxlen=max(1, max_frames))
+        self._frames: collections.deque[bytes] = collections.deque(
+            maxlen=max(1, max_frames)
+        )
 
     def push(self, frame: bytes) -> None:
         self._frames.append(frame)
@@ -408,7 +416,12 @@ def generate_chime_pcm(
     buf = bytearray(count * 2)
     for i in range(count):
         envelope = math.sin(math.pi * i / count)
-        sample = int(32767 * volume * envelope * math.sin(2 * math.pi * frequency_hz * i / sample_rate))
+        sample = int(
+            32767
+            * volume
+            * envelope
+            * math.sin(2 * math.pi * frequency_hz * i / sample_rate)
+        )
         buf[i * 2 : i * 2 + 2] = int(sample).to_bytes(2, "little", signed=True)
     return bytes(buf)
 
@@ -457,7 +470,9 @@ def evaluate_action_approval(
 
     voice_ok = parse_spoken_confirmation(spoken_answer)
     if voice_ok is not True:
-        return ApprovalOutcome(approved=False, reason="spoken confirmation denied or timed out")
+        return ApprovalOutcome(
+            approved=False, reason="spoken confirmation denied or timed out"
+        )
 
     if risk == "MEDIUM":
         return ApprovalOutcome(approved=True, reason="spoken confirmation granted")
@@ -474,7 +489,9 @@ def evaluate_action_approval(
         screen_ok = False
     if not screen_ok:
         return ApprovalOutcome(approved=False, reason="on-screen confirmation denied")
-    return ApprovalOutcome(approved=True, reason="spoken + on-screen confirmation granted")
+    return ApprovalOutcome(
+        approved=True, reason="spoken + on-screen confirmation granted"
+    )
 
 
 def detect_optional_engines() -> dict[str, bool]:
@@ -538,13 +555,39 @@ def dispatch_agent_local(
 
 _INSTANT_SMALL_TALK: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^(?:can|could|do)\s+you\s+hear\s+me$", re.I), "Loud and clear, sir."),
-    (re.compile(r"^(?:you\s+heard\s+me|did\s+you\s+hear\s+me|heard\s+me)$", re.I), "Yes, sir. Loud and clear."),
-    (re.compile(r"^(?:are\s+you\s+there|you\s+there|are\s+you\s+up|are\s+you\s+listening)$", re.I), "Right here, sir."),
-    (re.compile(r"^(?:hello|hi|hey|yo|good\s+morning|good\s+afternoon|good\s+evening)$", re.I), "Good day, sir. How can I help?"),
-    (re.compile(r"^(?:how\s+are\s+you|how\s+are\s+you\s+doing|how\s+is\s+it\s+going)$", re.I), "All systems steady, sir. What shall we tackle?"),
-    (re.compile(r"^(?:who\s+are\s+you|what\s+is\s+your\s+name)$", re.I), "I'm Friday, your OpenFriday assistant, sir."),
+    (
+        re.compile(r"^(?:you\s+heard\s+me|did\s+you\s+hear\s+me|heard\s+me)$", re.I),
+        "Yes, sir. Loud and clear.",
+    ),
+    (
+        re.compile(
+            r"^(?:are\s+you\s+there|you\s+there|are\s+you\s+up|are\s+you\s+listening)$",
+            re.I,
+        ),
+        "Right here, sir.",
+    ),
+    (
+        re.compile(
+            r"^(?:hello|hi|hey|yo|good\s+morning|good\s+afternoon|good\s+evening)$",
+            re.I,
+        ),
+        "Good day, sir. How can I help?",
+    ),
+    (
+        re.compile(
+            r"^(?:how\s+are\s+you|how\s+are\s+you\s+doing|how\s+is\s+it\s+going)$", re.I
+        ),
+        "All systems steady, sir. What shall we tackle?",
+    ),
+    (
+        re.compile(r"^(?:who\s+are\s+you|what\s+is\s+your\s+name)$", re.I),
+        "I'm Friday, your OpenFriday assistant, sir.",
+    ),
     (re.compile(r"^(?:thanks|thank\s+you|shukriya)$", re.I), "Anytime, sir."),
-    (re.compile(r"^(?:test|testing|mic\s+test|audio\s+test)$", re.I), "Receiving you clearly, sir."),
+    (
+        re.compile(r"^(?:test|testing|mic\s+test|audio\s+test)$", re.I),
+        "Receiving you clearly, sir.",
+    ),
 )
 
 
@@ -571,12 +614,16 @@ def strip_leading_wake_word(
     cleaned = re.sub(r"\s+", " ", (text or "").strip())
     if not cleaned:
         return "", False
-    cleaned = re.sub(r"^(?:hey|hello|hi|ok|okay|yo)[\s,;:!.\-।]+", "", cleaned, flags=re.I).strip()
+    cleaned = re.sub(
+        r"^(?:hey|hello|hi|ok|okay|yo)[\s,;:!.\-।]+", "", cleaned, flags=re.I
+    ).strip()
     words = sorted((w.strip() for w in wake_words if w.strip()), key=len, reverse=True)
     if not words:
         return cleaned, False
     escaped = "|".join(re.escape(w) for w in words)
-    m = re.match(rf"^(?:{escaped})(?:[\s,;:!.\-।]+(.*))?$", cleaned, flags=re.I | re.DOTALL)
+    m = re.match(
+        rf"^(?:{escaped})(?:[\s,;:!.\-।]+(.*))?$", cleaned, flags=re.I | re.DOTALL
+    )
     if m is None:
         return cleaned, False
     rest = re.sub(r"^[\s,;:!.\-।]+|[\s,;:!.\-।]+$", "", (m.group(1) or "").strip())
@@ -598,6 +645,8 @@ def speak_local_blocking(
     text: str,
     *,
     speaker_fn: Callable[[str], None] | None = None,
+    tts_port: int = 8000,
+    notice_fn: Callable[[str], None] | None = None,
 ) -> float:
     """Speak *text* synchronously (blocking until playback completes).
 
@@ -612,36 +661,157 @@ def speak_local_blocking(
         speaker_fn(clean)
         return max(0.0, time.monotonic() - t0)
     if os.name == "nt":
-        import subprocess
-
-        safe_text = clean.replace("'", "''")
-        ps_cmd = (
-            "Add-Type -AssemblyName System.Speech; "
-            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            f"$s.Speak('{safe_text}')"
-        )
         try:
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps_cmd],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=20,
+            response = httpx.post(
+                f"http://127.0.0.1:{int(tts_port)}/v1/speech/friday-synthesize",
+                json={"text": clean, "speed": 1.0},
+                timeout=120.0,
             )
+            response.raise_for_status()
+            audio_format = response.headers.get("X-Audio-Format", "").lower()
+            notice = response.headers.get("X-Fallback-Notice", "")
+            _play_windows_tts_audio(response.content, audio_format)
+            if notice:
+                write_daemon_log(notice, level="WARN")
+                if notice_fn:
+                    notice_fn(notice)
+            return max(0.0, time.monotonic() - t0)
+        except Exception as exc:
+            write_daemon_log(
+                f"Friday speech endpoint unavailable ({type(exc).__name__}); "
+                "trying local female speech fallbacks.",
+                level="WARN",
+            )
+        result, fallback_notice = _synthesize_female_fallback(clean)
+        if result is not None:
+            write_daemon_log(fallback_notice, level="WARN")
+            if notice_fn:
+                notice_fn(fallback_notice)
+            _play_windows_tts_audio(result.audio, result.format)
+            return max(0.0, time.monotonic() - t0)
+        try:
+            from openjarvis.speech.sapi_tts import WindowsSAPITTSBackend
+
+            result = WindowsSAPITTSBackend().synthesize(clean, output_format="wav")
+            write_daemon_log(fallback_notice, level="WARN")
+            if notice_fn:
+                notice_fn(fallback_notice)
+            _play_windows_tts_audio(result.audio, result.format)
         except Exception:
-            pass
+            message = "No female speech backend is available."
+            write_daemon_log(message, level="ERROR")
+            if notice_fn:
+                notice_fn(message)
     return max(0.0, time.monotonic() - t0)
+
+
+def _synthesize_female_fallback(text: str) -> tuple[Any | None, str]:
+    import os
+
+    api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+    if api_key and voice_id:
+        try:
+            from openjarvis.speech.elevenlabs_tts import ElevenLabsTTSBackend
+
+            backend = ElevenLabsTTSBackend(api_key=api_key, voice_id=voice_id)
+            result = backend.synthesize(
+                text,
+                voice_id=voice_id,
+                speed=1.0,
+                output_format="mp3",
+            )
+            return (
+                result,
+                "Speech server unavailable; using the configured ElevenLabs voice.",
+            )
+        except Exception as exc:
+            write_daemon_log(
+                f"ElevenLabs Friday TTS unavailable ({type(exc).__name__}).",
+                level="WARN",
+            )
+            notice = "ElevenLabs is unavailable; using female Edge TTS."
+    else:
+        notice = "ElevenLabs is not configured; using female Edge TTS."
+
+    try:
+        from openjarvis.speech.edge_tts_backend import EdgeTTSBackend
+
+        backend = EdgeTTSBackend(voice="en-US-AriaNeural")
+        if not backend.health():
+            raise RuntimeError("Edge TTS is not installed.")
+        result = backend.synthesize(
+            text,
+            voice_id="en-US-AriaNeural",
+            speed=1.0,
+            output_format="mp3",
+        )
+        return result, notice
+    except Exception as exc:
+        write_daemon_log(
+            f"Edge Friday TTS unavailable ({type(exc).__name__}).",
+            level="WARN",
+        )
+        return None, "Online speech is unavailable; using a female system voice."
+
+
+def _play_windows_tts_audio(audio: bytes, audio_format: str) -> None:
+    if not audio:
+        raise RuntimeError("The speech backend returned empty audio.")
+    if audio_format == "wav":
+        import winsound
+
+        winsound.PlaySound(audio, winsound.SND_MEMORY | winsound.SND_SYNC)
+        return
+    if audio_format != "mp3":
+        raise RuntimeError("The speech backend returned an unsupported audio format.")
+
+    import ctypes
+
+    temp_path = None
+    alias = f"openfriday_{os.getpid()}"
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix="openfriday-tts-",
+            suffix=".mp3",
+            delete=False,
+        ) as audio_file:
+            audio_file.write(audio)
+            temp_path = audio_file.name
+        send_mci = ctypes.windll.winmm.mciSendStringW
+        open_result = send_mci(
+            f'open "{temp_path}" type mpegvideo alias {alias}',
+            None,
+            0,
+            None,
+        )
+        if open_result:
+            raise RuntimeError("Windows could not open the speech audio.")
+        play_result = send_mci(f"play {alias} wait", None, 0, None)
+        send_mci(f"close {alias}", None, 0, None)
+        if play_result:
+            raise RuntimeError("Windows could not play the speech audio.")
+    finally:
+        if temp_path:
+            Path(temp_path).unlink(missing_ok=True)
 
 
 def speak_sentences_blocking(
     text: str,
     *,
     speaker_fn: Callable[[str], None] | None = None,
+    tts_port: int = 8000,
+    notice_fn: Callable[[str], None] | None = None,
 ) -> float:
     """Speak a reply sentence by sentence as each finishes; return total TTS time."""
     total = 0.0
     for sentence in split_reply_sentences(text):
-        total += speak_local_blocking(sentence, speaker_fn=speaker_fn)
+        total += speak_local_blocking(
+            sentence,
+            speaker_fn=speaker_fn,
+            tts_port=tts_port,
+            notice_fn=notice_fn,
+        )
     return total
 
 
@@ -681,10 +851,37 @@ def ask_chat_local(
     history: list[dict[str, str]] | None = None,
     tools: list[str] | None = None,
     http_post: Callable[..., Any] | None = None,
+    notice_fn: Callable[[str], None] | None = None,
 ) -> str:
-    """Fall back to local ``/v1/chat/completions`` with persona, history, and cloud model."""
+    """Use Groq voice chat, then the configured local chat service."""
     url = f"http://127.0.0.1:{int(port)}/v1/chat/completions"
     poster = http_post or httpx.post
+    if os.environ.get("GROQ_API_KEY", "").strip() and http_post is None:
+        try:
+            response = poster(
+                f"http://127.0.0.1:{int(port)}/v1/speech/chat",
+                json={
+                    "text": text,
+                    "system_prompt": system_prompt,
+                    "history": history or [],
+                },
+                timeout=30.0,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            reply = str(payload.get("reply") or "").strip()
+            if reply:
+                if payload.get("fallback_notice") and notice_fn:
+                    notice_fn(str(payload["fallback_notice"]))
+                return reply
+        except Exception:
+            if notice_fn:
+                notice_fn("Groq chat is unavailable; using the local chat service.")
+            write_daemon_log(
+                "Groq chat unavailable; continuing with the local chat service.",
+                level="WARN",
+            )
+
     messages: list[dict[str, str]] = []
     if system_prompt.strip():
         messages.append({"role": "system", "content": system_prompt.strip()})
@@ -818,12 +1015,18 @@ class VoiceDaemonController:
         if is_in_quiet_hours(self.quiet_hours):
             return {"action": "ignored", "reason": "quiet_hours"}
 
+        if is_exit_phrase(transcript):
+            self.pause()
+            return {"action": "exit"}
+
         if is_sleep_phrase(transcript):
             self.pause()
             return {"action": "sleep"}
 
         if self.in_follow_up(now=ts):
-            cleaned = re.sub(r"\[unk\]", "", (transcript or ""), flags=re.IGNORECASE).strip()
+            cleaned = re.sub(
+                r"\[unk\]", "", (transcript or ""), flags=re.IGNORECASE
+            ).strip()
             cleaned = re.sub(r"\s+", " ", cleaned)
             if not cleaned:
                 return {"action": "ignored", "reason": "empty"}
@@ -918,10 +1121,42 @@ def transcribe_command_pcm(
     *,
     model_name: str = "base",
     language: str = "",
+    notice_fn: Callable[[str], None] | None = None,
 ) -> str:
-    """Transcribe in-memory int16 PCM using local faster-whisper (no disk files)."""
+    """Transcribe wake-authorized PCM with Groq first, then local Whisper."""
     if not pcm_int16:
         return ""
+
+    groq_key_available = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    if groq_key_available:
+        try:
+            from openjarvis.speech.groq import GroqWhisperSTTBackend
+
+            wav_buffer = io.BytesIO()
+            with wave.open(wav_buffer, "wb") as wav_file:
+                wav_file.setnchannels(CHANNELS)
+                wav_file.setsampwidth(2)
+                wav_file.setframerate(SAMPLE_RATE)
+                wav_file.writeframes(pcm_int16)
+            result = GroqWhisperSTTBackend().transcribe(
+                wav_buffer.getvalue(),
+                format="wav",
+                language=language or None,
+            )
+            if result.text.strip():
+                return result.text.strip()
+            raise RuntimeError("Groq returned an empty transcript.")
+        except Exception:
+            message = "Groq Whisper is unavailable; using local speech recognition."
+            write_daemon_log(message, level="WARN")
+            if notice_fn:
+                notice_fn(message)
+    else:
+        message = "GROQ_API_KEY is not set; using local speech recognition."
+        write_daemon_log(message, level="WARN")
+        if notice_fn:
+            notice_fn(message)
+
     try:
         import numpy as np
         from faster_whisper import WhisperModel
@@ -936,7 +1171,9 @@ def transcribe_command_pcm(
 
     audio = np.frombuffer(pcm_int16, dtype=np.int16).astype(np.float32) / 32768.0
     lang = language.strip() or None
-    segments, _info = model.transcribe(audio, language=lang, beam_size=1, vad_filter=False)
+    segments, _info = model.transcribe(
+        audio, language=lang, beam_size=1, vad_filter=False
+    )
     text = " ".join(str(seg.text or "").strip() for seg in segments).strip()
     return text
 
@@ -997,4 +1234,3 @@ __all__ = [
     "transcribe_command_pcm",
     "write_daemon_log",
 ]
-

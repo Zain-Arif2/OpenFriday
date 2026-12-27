@@ -412,6 +412,18 @@ class TestSkillRoutes:
         assert response.json()["needs_approval"] is True
 
 
+class TestGitHubUsernameIsEnvironmentOnly:
+    def test_github_username_settings_endpoints_are_not_exposed(self):
+        client = TestClient(_make_app())
+        assert client.get("/v1/settings/github-user").status_code == 404
+        assert (
+            client.put(
+                "/v1/settings/github-user", json={"username": "not-allowed"}
+            ).status_code
+            == 404
+        )
+
+
 class TestSessionRoutes:
     def test_list_sessions(self):
         client = TestClient(_make_app())

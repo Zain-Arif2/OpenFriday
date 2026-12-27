@@ -17,15 +17,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Priority order: local first, then cloud, then free local/online fallbacks.
+# Priority order: free local/online backends first, then other cloud backends.
+# ``openrouter_tts`` is never auto-selected because OpenRouter audio requires
+# paid credits; users must explicitly set ``speech.tts_backend = "openrouter_tts"``.
 TTS_BACKEND_ORDER = (
     "kokoro",
-    "openrouter_tts",
+    "edge_tts",
+    "sapi",
     "openai_tts",
     "cartesia",
     "elevenlabs",
-    "edge_tts",
-    "sapi",
 )
 
 # Voice IDs are backend-specific and NOT portable. ``speech.voice_id`` applies

@@ -37,7 +37,6 @@ from openjarvis.daemon.pipeline import (
     parse_spoken_confirmation,
     preload_whisper_model,
     read_daemon_logs,
-    resolve_fast_cloud_model,
     resolve_input_device_info,
     speak_sentences_blocking,
     strip_leading_wake_word,
@@ -49,6 +48,7 @@ from openjarvis.daemon.tray import build_tray_icon, register_global_hotkeys
 console = Console()
 
 _STARTUP_LAUNCHER_NAME = "OpenFridayDaemon.cmd"
+_DETACH_STARTUP_TIMEOUT_SECONDS = 30
 
 _OPTIONAL_INSTALL_HINTS: dict[str, str] = {
     "sounddevice": "uv pip install sounddevice",
@@ -103,6 +103,21 @@ def _remove_pid() -> None:
         pass
 
 
+def _mark_daemon_stopped() -> None:
+    from openjarvis.daemon.runtime import read_daemon_state, write_daemon_state
+
+    state = read_daemon_state()
+    state.update(
+        running=False,
+        pid=None,
+        started_at=0.0,
+        uptime_seconds=0,
+        voice_state="stopped",
+        ram_mb=None,
+    )
+    write_daemon_state(state)
+
+
 def _parse_wake_words(raw: str | tuple[str, ...] | list[str]) -> tuple[str, ...]:
     if isinstance(raw, str):
         return tuple(part.strip() for part in raw.split(",") if part.strip())
@@ -148,6 +163,8 @@ def daemon_start(detach: bool, port: int) -> None:
             f"[yellow]Voice daemon is already running (PID {existing_pid}).[/yellow]"
         )
         return
+    if existing_pid:
+        _remove_pid()
 
     if detach:
         cmd = [
@@ -172,31 +189,55 @@ def daemon_start(detach: bool, port: int) -> None:
         else:
             kwargs["start_new_session"] = True
         proc = subprocess.Popen(cmd, **kwargs)
-        _write_pid(proc.pid)
         write_daemon_log(
             f"Started detached voice daemon (PID {proc.pid}, port {port})."
         )
-        # Verify the child process reached the "loop started" log line (up to 5s).
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + _DETACH_STARTUP_TIMEOUT_SECONDS
         confirmed = False
         while time.monotonic() < deadline:
             recent = read_daemon_logs(limit=10)
-            if any("loop started" in line.lower() for line in recent):
+            daemon_pid = _read_pid()
+            pid_marker = f"pid {daemon_pid}".lower() if daemon_pid else ""
+            if (
+                daemon_pid
+                and process_alive(daemon_pid)
+                and any(
+                    "loop started" in line.lower() and pid_marker in line.lower()
+                    for line in recent
+                )
+            ):
                 confirmed = True
                 break
-            if not process_alive(proc.pid):
+            if not process_alive(proc.pid) and not (
+                daemon_pid and process_alive(daemon_pid)
+            ):
                 break
             time.sleep(0.25)
         if confirmed:
             console.print(
-                f"[green]OpenFriday daemon started in background (PID {proc.pid}).[/green]"
+                f"[green]OpenFriday daemon started in background "
+                f"(PID {daemon_pid}).[/green]"
             )
         else:
-            console.print(
-                f"[yellow]Detached daemon (PID {proc.pid}) did not confirm 'loop started' within 5s.[/yellow]"
-            )
-            for line in read_daemon_logs(limit=5):
+            daemon_pid = _read_pid()
+            daemon_alive = bool(daemon_pid and process_alive(daemon_pid))
+            launcher_alive = process_alive(proc.pid)
+            if daemon_pid and not daemon_alive:
+                _remove_pid()
+            if not daemon_alive and not launcher_alive:
+                _mark_daemon_stopped()
+            for line in read_daemon_logs(limit=10):
+                if not daemon_pid or f"pid {daemon_pid}".lower() not in line.lower():
+                    continue
                 console.print(f"  [dim]{line}[/dim]")
+            if daemon_alive or launcher_alive:
+                raise click.ClickException(
+                    f"Detached daemon process {proc.pid} is still starting but did not "
+                    f"confirm startup within {_DETACH_STARTUP_TIMEOUT_SECONDS}s."
+                )
+            raise click.ClickException(
+                f"Detached daemon process {proc.pid} exited before startup was confirmed."
+            )
         return
 
     cfg = load_config().daemon
@@ -337,10 +378,6 @@ def daemon_start(detach: bool, port: int) -> None:
     if engines.get("faster_whisper"):
         console.print(f"[dim]Preloading STT model ({cfg.stt_model})...[/dim]")
         preload_whisper_model(cfg.stt_model)
-    active_cloud_model = resolve_fast_cloud_model()
-    if active_cloud_model:
-        console.print(f"[dim]Chat model: {active_cloud_model}[/dim]")
-
     console.print(
         f"[green]OpenFriday voice daemon active ({state_label}, PID {os.getpid()}).[/green]"
     )
@@ -387,6 +424,8 @@ def daemon_start(detach: bool, port: int) -> None:
 
     def _say_blocking(text: str) -> float:
         """Mute mic + Vosk while TTS plays, wait for finish, then flush 300ms."""
+        from rich.markup import escape
+
         from openjarvis.daemon.runtime import claim_voice_floor, release_voice_floor
 
         acquired, _state = claim_voice_floor("daemon", ttl_seconds=120.0)
@@ -397,7 +436,13 @@ def daemon_start(detach: bool, port: int) -> None:
             return 0.0
         controller.set_speaking(True)
         try:
-            tts_s = speak_sentences_blocking(text)
+            tts_s = speak_sentences_blocking(
+                text,
+                tts_port=port,
+                notice_fn=lambda message: console.print(
+                    f"[yellow]{escape(message)}[/yellow]"
+                ),
+            )
             # Flush residual speaker/mic buffer so Friday never hears itself.
             time.sleep(0.30)
             return tts_s
@@ -440,7 +485,6 @@ def daemon_start(detach: bool, port: int) -> None:
 
         # 2. Fast-path deterministic router (single clear commands only).
         from openjarvis.agents.general_pc_agent import is_single_clear_command
-
         from openjarvis.skills.voice_skills import (
             discover_all_voice_skills,
             is_list_skills_query,
@@ -488,7 +532,12 @@ def daemon_start(detach: bool, port: int) -> None:
                 )
                 ans_text = (
                     transcribe_command_pcm(
-                        ans_pcm, model_name=cfg.stt_model, language=cfg.stt_language
+                        ans_pcm,
+                        model_name=cfg.stt_model,
+                        language=cfg.stt_language,
+                        notice_fn=lambda message: console.print(
+                            f"[yellow]{escape(message)}[/yellow]"
+                        ),
                     )
                     if ans_pcm
                     else ""
@@ -548,9 +597,11 @@ def daemon_start(detach: bool, port: int) -> None:
                 clean_cmd,
                 port=port,
                 system_prompt=persona,
-                model=active_cloud_model,
                 history=history_msgs,
                 tools=tool_names,
+                notice_fn=lambda message: console.print(
+                    f"[yellow]{escape(message)}[/yellow]"
+                ),
             )
             if not reply:
                 reply = "I'm here, sir. Could you rephrase that?"
@@ -608,6 +659,9 @@ def daemon_start(detach: bool, port: int) -> None:
                                     cmd_pcm,
                                     model_name=cfg.stt_model,
                                     language=cfg.stt_language,
+                                    notice_fn=lambda message: console.print(
+                                        f"[yellow]{message}[/yellow]"
+                                    ),
                                 )
                                 stt_s = max(0.0, time.monotonic() - t_stt)
                                 if cmd_text:
@@ -634,6 +688,9 @@ def daemon_start(detach: bool, port: int) -> None:
                                     cmd_pcm,
                                     model_name=cfg.stt_model,
                                     language=cfg.stt_language,
+                                    notice_fn=lambda message: console.print(
+                                        f"[yellow]{message}[/yellow]"
+                                    ),
                                 )
                                 stt_s = max(0.0, time.monotonic() - t_stt)
                             else:
@@ -644,6 +701,9 @@ def daemon_start(detach: bool, port: int) -> None:
                                 vosk_detector.reset()
                             vad.reset()
                             _drain_queue()
+                        elif action == "exit":
+                            console.print("[yellow]Stopping voice daemon.[/yellow]")
+                            stop_event.set()
                         elif action == "sleep":
                             console.print("[yellow]Going to sleep (paused).[/yellow]")
                         elif action == "interrupt":
@@ -688,16 +748,19 @@ def daemon_stop() -> None:
     """Stop the running background voice daemon."""
     pid = _read_pid()
     if not pid:
+        _mark_daemon_stopped()
         console.print("Voice daemon is not running.")
         return
     if not process_alive(pid):
         _remove_pid()
+        _mark_daemon_stopped()
         console.print(
             f"Voice daemon PID {pid} was already stopped (cleaned up PID file)."
         )
         return
     terminate_process(pid)
     _remove_pid()
+    _mark_daemon_stopped()
     write_daemon_log(f"Stopped voice daemon (PID {pid}).")
     console.print(f"[green]Stopped OpenFriday voice daemon (PID {pid}).[/green]")
 
@@ -722,10 +785,12 @@ def daemon_status() -> None:
     )
 
     state = read_daemon_state()
-    voice_state = state.get("voice_state", "listening" if running else "paused")
+    voice_state = state.get("voice_state", "listening") if running else "stopped"
     started_at = float(state.get("started_at") or 0.0) if running else 0.0
     uptime_s = max(0, int(time.time() - started_at)) if started_at > 0 else 0
-    ram_label = f" | RAM: {state['ram_mb']} MB" if state.get("ram_mb") else ""
+    ram_label = (
+        f" | RAM: {state['ram_mb']} MB" if running and state.get("ram_mb") else ""
+    )
 
     lang_label = cfg.stt_language or "auto"
     detectors = ", ".join(f"{w}->{detector_for_wake_word(w)}" for w in wake_list)
@@ -841,7 +906,7 @@ def daemon_listen_debug(seconds: float, device: str) -> None:
 
     selected = device.strip() or cfg.input_device
     device_arg, device_idx, device_name = resolve_input_device_info(sd, selected)
-    console.print(f"[bold]listen-debug[/bold] — on screen only (nothing saved to disk)")
+    console.print("[bold]listen-debug[/bold] — on screen only (nothing saved to disk)")
     console.print(
         f"Device: [{device_idx}] {device_name} | {SAMPLE_RATE} Hz mono int16 | "
         f"VAD threshold: {vad_threshold:.4f} (sensitivity={cfg.sensitivity})"

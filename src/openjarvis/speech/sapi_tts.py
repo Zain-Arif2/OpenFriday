@@ -43,6 +43,9 @@ class WindowsSAPITTSBackend(TTSBackend):
         if sys.platform != "win32":
             raise RuntimeError("Windows SAPI TTS is only available on Windows.")
 
+        if not voice_id and importlib.util.find_spec("pyttsx3") is not None:
+            voice_id = self._female_pyttsx3_voice()
+
         tmp_fd, tmp_name = tempfile.mkstemp(prefix="openfriday-tts-", suffix=".wav")
         os.close(tmp_fd)
         wav_path = Path(tmp_name)
@@ -94,6 +97,20 @@ class WindowsSAPITTSBackend(TTSBackend):
         engine.runAndWait()
 
     @staticmethod
+    def _female_pyttsx3_voice() -> str:
+        import pyttsx3
+
+        engine = pyttsx3.init()
+        try:
+            for voice in engine.getProperty("voices") or []:
+                gender = str(getattr(voice, "gender", "")).casefold()
+                if "female" in gender or gender == "1":
+                    return str(getattr(voice, "id", ""))
+        finally:
+            engine.stop()
+        raise RuntimeError("No female Windows SAPI voice is installed.")
+
+    @staticmethod
     def _synthesize_powershell(
         text: str, wav_path: Path, *, voice_id: str = "", speed: float = 1.0
     ) -> None:
@@ -105,7 +122,16 @@ class WindowsSAPITTSBackend(TTSBackend):
             "$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
             "$synth.Rate = [int]$env:OPENFRIDAY_TTS_RATE; "
             "if ($env:OPENFRIDAY_TTS_VOICE) { "
-            "  try { $synth.SelectVoice($env:OPENFRIDAY_TTS_VOICE) } catch {} "
+            "$synth.SelectVoice($env:OPENFRIDAY_TTS_VOICE) "
+            "} "
+            "else { "
+            "  $female = $synth.GetInstalledVoices() | "
+            "    Where-Object { $_.VoiceInfo.Gender -eq 'Female' } | "
+            "    Select-Object -First 1; "
+            "  if (-not $female) { "
+            "throw 'No female Windows SAPI voice is installed.' "
+            "}; "
+            "  $synth.SelectVoice($female.VoiceInfo.Name) "
             "}; "
             "$synth.SetOutputToWaveFile($env:OPENFRIDAY_TTS_OUT); "
             "$synth.Speak($env:OPENFRIDAY_TTS_TEXT); "
@@ -129,4 +155,3 @@ class WindowsSAPITTSBackend(TTSBackend):
             raise RuntimeError(
                 f"Windows SAPI PowerShell TTS failed: {detail or 'non-zero exit'}"
             )
-

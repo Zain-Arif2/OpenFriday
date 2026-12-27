@@ -201,6 +201,24 @@ def post_with_retry(url: str, api_key: str, *, json: dict[str, Any]) -> httpx.Re
     return response
 
 
+def sanitize_error_detail(text: str) -> str:
+    """Strip response headers, ray/generation IDs, and URLs with tokens."""
+    cleaned = re.sub(r";\s*response headers:.*$", "", str(text), flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"(?i)\b(?:cf-ray|x-generation-id|x-request-id)\s*=\s*[^\s,;]+", "", cleaned
+    )
+    cleaned = re.sub(
+        r"https?://[^\s]*[?&](?:token|key|api_key|sig|signature)=[^\s]*",
+        "[redacted-url]",
+        cleaned,
+    )
+    cleaned = re.sub(r"(?i)bearer\s+[a-z0-9._~+/-]+=*", "Bearer [redacted]", cleaned)
+    cleaned = re.sub(
+        r"(?i)\b(?:sk-or|sk|or-v1)-[a-z0-9_-]{8,}", "[redacted-key]", cleaned
+    )
+    return " ".join(cleaned.split())[:300]
+
+
 def raise_for_openrouter(
     response: httpx.Response,
     api_key: str,
@@ -264,7 +282,11 @@ def raise_for_openrouter(
     if status == 401:
         raise RuntimeError(f"OpenRouter rejected the key (401): {detail}")
     if status == 402:
-        raise RuntimeError(f"OpenRouter has no available credits (402): {detail}")
+        # Never leak headers or raw response bodies for paid-credit rejections.
+        raise RuntimeError(
+            "OpenRouter has no available credits (402): "
+            "OpenRouter audio needs paid credits - using free voice instead."
+        )
     if status == 404:
         raise RuntimeError(f"OpenRouter speech model was not found (404): {detail}")
     if status == 400:

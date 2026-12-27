@@ -650,6 +650,8 @@ class CloudEngine(InferenceEngine):
                 self._openrouter_client = openai.OpenAI(
                     base_url="https://openrouter.ai/api/v1",
                     api_key=openrouter_key,
+                    # Cap SDK retries per model so 429/connection errors rotate quickly.
+                    max_retries=2,
                 )
             except ImportError:
                 pass

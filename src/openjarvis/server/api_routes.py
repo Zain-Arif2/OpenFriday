@@ -40,6 +40,12 @@ class SpeechSynthesizeRequest(BaseModel):
     speed: Optional[float] = None
 
 
+class FridayVoiceChatRequest(BaseModel):
+    text: str
+    system_prompt: str = ""
+    history: Optional[List[Dict[str, str]]] = None
+
+
 class MemoryStoreRequest(BaseModel):
     content: str
     metadata: Optional[Dict[str, Any]] = None
@@ -1040,10 +1046,8 @@ speech_router = APIRouter(prefix="/v1/speech", tags=["speech"])
 
 @speech_router.post("/transcribe")
 async def transcribe_speech(request: Request):
-    """Transcribe uploaded audio to text."""
-    backend = getattr(request.app.state, "speech_backend", None)
-    if backend is None:
-        raise HTTPException(status_code=501, detail="Speech backend not configured")
+    """Transcribe user-authorized audio, preferring Groq and falling back locally."""
+    import os
 
     form = await request.form()
     audio_file = form.get("file")
@@ -1056,6 +1060,7 @@ async def transcribe_speech(request: Request):
     if raw_hotwords is not None and not isinstance(raw_hotwords, str):
         raise HTTPException(status_code=400, detail="'hotwords' must be text")
     hotwords = (raw_hotwords or "").strip()[:200]
+    backend = getattr(request.app.state, "speech_backend", None)
     extra = (
         {"hotwords": hotwords}
         if hotwords and getattr(backend, "supports_hotwords", False)
@@ -1065,6 +1070,48 @@ async def transcribe_speech(request: Request):
     # Detect format from filename
     filename = getattr(audio_file, "filename", "audio.wav")
     ext = filename.rsplit(".", 1)[-1] if "." in filename else "wav"
+
+    groq_key_available = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    fallback_notice = ""
+    if groq_key_available:
+        from openjarvis.speech.groq import GroqWhisperSTTBackend
+
+        groq_backend = GroqWhisperSTTBackend()
+        try:
+            result = await asyncio.to_thread(
+                groq_backend.transcribe,
+                audio_bytes,
+                format=ext,
+                language=language or None,
+            )
+            return {
+                "text": result.text,
+                "language": result.language,
+                "confidence": result.confidence,
+                "duration_seconds": result.duration_seconds,
+                "fallback_notice": None,
+            }
+        except Exception as exc:
+            logger.warning(
+                "Groq transcription unavailable; checking local fallback (%s)",
+                type(exc).__name__,
+            )
+            fallback_notice = (
+                "Groq transcription is unavailable; using the local speech recognizer."
+            )
+    else:
+        fallback_notice = (
+            "GROQ_API_KEY is not configured; using the local speech recognizer."
+        )
+
+    if backend is None or getattr(backend, "backend_id", "") == "groq":
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Groq speech recognition is unavailable and "
+                "no local fallback is configured."
+            ),
+        )
 
     try:
         result = await asyncio.to_thread(
@@ -1091,50 +1138,132 @@ async def transcribe_speech(request: Request):
         "language": result.language,
         "confidence": result.confidence,
         "duration_seconds": result.duration_seconds,
+        "fallback_notice": fallback_notice,
     }
+
+
+@speech_router.post("/chat")
+async def friday_voice_chat(request: Request, body: FridayVoiceChatRequest):
+    """Answer a /friday voice request with Groq, falling back to the local engine."""
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Field 'text' is required.")
+
+    try:
+        from openjarvis.speech.groq import groq_chat_completion
+
+        reply, model = await asyncio.to_thread(
+            groq_chat_completion,
+            text,
+            system_prompt=body.system_prompt,
+            history=body.history,
+        )
+        return {"reply": reply, "model": model, "fallback_notice": None}
+    except Exception as exc:
+        logger.warning(
+            "Groq voice chat unavailable; using local fallback (%s)",
+            type(exc).__name__,
+        )
+
+    try:
+        from openjarvis.core.types import Message, Role
+        from openjarvis.speech.groq import limit_reply_sentences
+
+        engine = request.app.state.engine
+        model = request.app.state.model
+        history = [
+            Message(role=Role(item["role"]), content=item["content"])
+            for item in (body.history or [])[-20:]
+            if item.get("role") in {"user", "assistant"}
+        ]
+        generated = await asyncio.to_thread(
+            engine.generate,
+            [
+                Message(
+                    role=Role.SYSTEM,
+                    content=(
+                        f"{body.system_prompt.strip()} "
+                        if body.system_prompt.strip()
+                        else "You are Friday, a practical personal assistant. "
+                    )
+                    + "Reply concisely in one or two short sentences.",
+                ),
+                *history,
+                Message(role=Role.USER, content=text),
+            ],
+            model=model,
+            max_tokens=180,
+        )
+        reply = limit_reply_sentences(str(generated.get("content") or ""))
+        if not reply:
+            raise RuntimeError("The local model returned an empty reply.")
+        return {
+            "reply": reply,
+            "model": str(generated.get("model") or model),
+            "fallback_notice": "Groq is unavailable; using the configured local model.",
+        }
+    except Exception as exc:
+        logger.warning("Local voice-chat fallback unavailable (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Groq voice chat and the configured local fallback are unavailable.",
+        ) from None
 
 
 @speech_router.get("/health")
 async def speech_health(request: Request):
-    """Check if a speech backend is available."""
+    """Check Groq availability, or report a configured local STT fallback."""
+    import os
+
+    if os.environ.get("GROQ_API_KEY", "").strip():
+        from openjarvis.speech.groq import GROQ_STT_MODEL
+
+        return {
+            "available": True,
+            "backend": "groq",
+            "model": GROQ_STT_MODEL,
+        }
+
     backend = getattr(request.app.state, "speech_backend", None)
     if backend is None:
-        import os
-
         configured = getattr(getattr(request.app.state, "config", None), "speech", None)
-        if getattr(configured, "backend", "") in {
-            "openrouter",
-            "auto",
-        } and not os.environ.get("OPENROUTER_API_KEY"):
-            reason = "OPENROUTER_API_KEY is not set in the server environment"
-        else:
-            reason = "No speech backend configured"
         return {
             "available": False,
             "backend": getattr(configured, "backend", "auto"),
-            "reason": reason,
+            "reason": (
+                "GROQ_API_KEY is not set and no local speech recognizer is configured."
+            ),
         }
     try:
         available = backend.health()
-        reason = None
-    except Exception as exc:
+    except Exception:
         logger.exception("Speech health check failed")
         available = False
-        reason = str(exc)
 
-    if not available and reason is None:
-        last_error = getattr(backend, "last_error", None)
-        if callable(last_error):
-            reason = last_error()
+    last_error = getattr(backend, "last_error", "")
+    if callable(last_error):
+        try:
+            last_error = last_error()
+        except Exception:
+            last_error = ""
 
     return {
         "available": available,
         "backend": backend.backend_id,
         **({"model": backend.model} if hasattr(backend, "model") else {}),
         **(
-            {"reason": backend.last_error} if getattr(backend, "last_error", "") else {}
+            {"reason": str(last_error)}
+            if last_error
+            else (
+                {
+                    "reason": (
+                        "GROQ_API_KEY is not set; the local recognizer is the fallback."
+                    )
+                }
+                if available
+                else {"reason": "No Groq or local speech recognizer is available."}
+            )
         ),
-        **({"reason": reason} if reason else {}),
     }
 
 
@@ -1209,6 +1338,110 @@ def _tts_voice_and_speed(request: Request, backend) -> tuple[str, float]:
     if active == "openrouter_tts" and not voice_id:
         voice_id = default_voice_for(active)
     return voice_id, speed
+
+
+@speech_router.post("/friday-synthesize")
+async def synthesize_friday_speech(body: SpeechSynthesizeRequest):
+    """Use only the configured female voice chain for Friday replies."""
+    import os
+    import sys
+
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Missing 'text'")
+    if len(text) > _MAX_TTS_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Text exceeds {_MAX_TTS_CHARS} characters",
+        )
+
+    fallback_notice = ""
+    result = None
+    elevenlabs_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    elevenlabs_voice = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+    if elevenlabs_key and elevenlabs_voice:
+        try:
+            from openjarvis.speech.elevenlabs_tts import ElevenLabsTTSBackend
+
+            backend = ElevenLabsTTSBackend(
+                api_key=elevenlabs_key,
+                voice_id=elevenlabs_voice,
+            )
+            result = await asyncio.to_thread(
+                backend.synthesize,
+                text,
+                voice_id=elevenlabs_voice,
+                speed=body.speed or 1.0,
+                output_format="mp3",
+            )
+        except Exception as exc:
+            logger.warning("ElevenLabs Friday TTS unavailable (%s)", type(exc).__name__)
+            fallback_notice = "ElevenLabs is unavailable; using female Edge TTS."
+    else:
+        fallback_notice = (
+            "ElevenLabs is not configured with a voice ID; using female Edge TTS."
+        )
+
+    if result is None:
+        try:
+            from openjarvis.speech.edge_tts_backend import EdgeTTSBackend
+
+            backend = EdgeTTSBackend(voice="en-US-AriaNeural")
+            if not backend.health():
+                raise RuntimeError("Edge TTS is not installed.")
+            result = await asyncio.to_thread(
+                backend.synthesize,
+                text,
+                voice_id="en-US-AriaNeural",
+                speed=body.speed or 1.0,
+                output_format="mp3",
+            )
+        except Exception as exc:
+            logger.warning("Edge Friday TTS unavailable (%s)", type(exc).__name__)
+            fallback_notice = (
+                "Online speech is unavailable; using a female system voice."
+            )
+
+    if result is None and sys.platform == "win32":
+        try:
+            from openjarvis.speech.sapi_tts import WindowsSAPITTSBackend
+
+            backend = WindowsSAPITTSBackend()
+            if not backend.health():
+                raise RuntimeError("Windows SAPI is unavailable.")
+            result = await asyncio.to_thread(
+                backend.synthesize,
+                text,
+                speed=body.speed or 1.0,
+                output_format="wav",
+            )
+        except Exception as exc:
+            logger.warning(
+                "Female SAPI Friday TTS unavailable (%s)", type(exc).__name__
+            )
+
+    if result is None:
+        raise HTTPException(
+            status_code=503,
+            detail="No female Friday speech backend is available.",
+        )
+
+    audio_format = result.format.lower()
+    media_types = {
+        "mp3": "audio/mpeg",
+        "wav": "audio/wav",
+        "ogg": "audio/ogg",
+        "flac": "audio/flac",
+    }
+    return Response(
+        content=result.audio,
+        media_type=media_types.get(audio_format, "application/octet-stream"),
+        headers={
+            "X-Voice-Id": result.voice_id or "",
+            "X-Audio-Format": audio_format,
+            **({"X-Fallback-Notice": fallback_notice} if fallback_notice else {}),
+        },
+    )
 
 
 @speech_router.post("/synthesize")

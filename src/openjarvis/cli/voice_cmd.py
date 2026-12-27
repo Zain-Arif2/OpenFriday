@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import time
 import traceback
 import wave
@@ -44,8 +45,13 @@ def test_voice(mic: bool, debug: bool) -> None:
             console.print(f"[yellow]{stt_notice}[/yellow]")
         console.print(f"STT backend: {getattr(stt, 'backend_id', 'unavailable')}")
         if tts is not None and preferred and tts.backend_id != preferred:
+            reason_suffix = ""
+            if preferred == "openrouter_tts" and not os.environ.get(
+                "OPENROUTER_API_KEY"
+            ):
+                reason_suffix = " (OPENROUTER_API_KEY not set)"
             console.print(
-                f"[yellow]TTS backend '{preferred}' unavailable; "
+                f"[yellow]TTS backend '{preferred}' skipped{reason_suffix}; "
                 f"using '{tts.backend_id}' instead.[/yellow]"
             )
         console.print(f"TTS backend: {getattr(tts, 'backend_id', 'unavailable')}")

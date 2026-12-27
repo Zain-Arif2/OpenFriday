@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openjarvis.daemon.pipeline import VoiceDaemonController
-from openjarvis.daemon.runtime import UnifiedDaemonService
+from openjarvis.daemon.runtime import UnifiedDaemonService, write_daemon_state
 
 
 def test_single_process_voice_pause_and_resume(
@@ -39,31 +39,18 @@ def test_single_process_voice_pause_and_resume(
 def test_daemon_status_and_control_endpoints(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import subprocess
-
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
-    spawn = MagicMock()
-    monkeypatch.setattr(subprocess, "Popen", spawn)
-    from openjarvis.core import utils as core_utils
-
-    alive = MagicMock(return_value=True)
-    terminate = MagicMock()
-    monkeypatch.setattr(core_utils, "process_alive", alive)
-    monkeypatch.setattr(core_utils, "terminate_process", terminate)
     from openjarvis.server.app import create_app
 
     client = TestClient(create_app(engine=MagicMock(), model="test-model"))
-    (tmp_path / "voice_daemon.pid").write_text("123", encoding="utf-8")
 
     r_off = client.post("/v1/daemon/control", json={"action": "voice_off"})
     assert r_off.status_code == 200
     assert r_off.json()["state"]["voice_state"] == "paused"
-    terminate.assert_called_once_with(123)
 
     r_on = client.post("/v1/daemon/control", json={"action": "voice_on"})
     assert r_on.status_code == 200
-    assert r_on.json()["message"] == "Starting background Friday."
-    spawn.assert_called_once()
+    assert r_on.json()["state"]["voice_state"] == "listening"
 
     r_status = client.get("/v1/daemon/status")
     assert r_status.status_code == 200
@@ -79,3 +66,21 @@ def test_daemon_status_and_control_endpoints(
         "detectors",
     ):
         assert key in data
+
+
+def test_daemon_status_ignores_stale_live_state_after_process_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
+    write_daemon_state(
+        {"running": True, "voice_state": "listening", "started_at": 1.0, "ram_mb": 10}
+    )
+    from openjarvis.server.app import create_app
+
+    client = TestClient(create_app(engine=MagicMock(), model="test-model"))
+    response = client.get("/v1/daemon/status")
+
+    assert response.status_code == 200
+    assert response.json()["running"] is False
+    assert response.json()["voice_state"] == "stopped"
+    assert response.json()["ram_mb"] is None
