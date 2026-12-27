@@ -162,7 +162,7 @@ export function FridayMode() {
   const [desktopLevel, setDesktopLevelState] = useState(0);
   const [daemonRunning, setDaemonRunning] = useState(false);
   const [daemonVoiceState, setDaemonVoiceState] = useState('paused');
-  const [daemonCaption, setDaemonCaption] = useState('');
+  const [voiceLine, setVoiceLine] = useState('');
   const lastDaemonEventRef = useRef('');
   const speakTextRef = useRef<(text: string) => void>(() => {});
 
@@ -185,7 +185,7 @@ export function FridayMode() {
           if (sig !== lastDaemonEventRef.current) {
             const isFirst = lastDaemonEventRef.current === '';
             lastDaemonEventRef.current = sig;
-            if (cap) setDaemonCaption(cap);
+            if (cap) setVoiceLine(cap);
             if (rep) {
               setLocalReply(rep);
               if (!isFirst) speakTextRef.current(rep);
@@ -773,13 +773,26 @@ export function FridayMode() {
   }, [hudPrefs.sounds, messages, pendingApproval, pushAction, resolveApproval, selectedModel, showErrorToast, speakText]);
 
   useEffect(() => {
+    const onPreview = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string }>).detail;
+      setVoiceLine(detail?.text?.trim() || 'Listening...');
+    };
+    window.addEventListener('friday-mode-speech-preview', onPreview);
+    return () => window.removeEventListener('friday-mode-speech-preview', onPreview);
+  }, []);
+
+  useEffect(() => {
     const onTranscript = (event: Event) => {
       const detail = (event as CustomEvent<{ text?: string }>).detail;
-      if (detail?.text) void sendTranscriptToChat(detail.text);
+      const transcript = detail?.text?.trim();
+      if (!transcript) return;
+      setVoiceLine(transcript);
+      pushAction(`voice -> ${transcript.slice(0, 32)}`);
+      void sendTranscriptToChat(transcript);
     };
     window.addEventListener('friday-mode-transcript', onTranscript);
     return () => window.removeEventListener('friday-mode-transcript', onTranscript);
-  }, [sendTranscriptToChat]);
+  }, [pushAction, sendTranscriptToChat]);
 
   const holdToTalk = useCallback((held: boolean) => {
     if (!speechEnabled) return;
@@ -1009,8 +1022,8 @@ export function FridayMode() {
       <section className="friday-mode-center" aria-label="Friday voice assistant">
         {!awake && <p className="friday-mode-wake-pill" role="status">Click anywhere or press Space to wake Friday</p>}
 
-        {(daemonCaption || lastUser?.content) && (
-          <p className="friday-mode-user-line hud-top-caption">{daemonCaption || lastUser?.content}</p>
+        {(voiceLine || lastUser?.content) && (
+          <p className="friday-mode-user-line hud-top-caption">{voiceLine || lastUser?.content}</p>
         )}
 
         <button

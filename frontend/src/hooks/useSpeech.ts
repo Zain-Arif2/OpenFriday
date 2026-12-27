@@ -1,6 +1,12 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { toast } from 'sonner';
 import { transcribeAudio, fetchSpeechHealth } from '../lib/api';
+import {
+  getSpeechRecognitionCtor,
+  type BrowserSpeechRecognition,
+  type BrowserSpeechRecognitionCtor,
+  type BrowserSpeechRecognitionResultEvent,
+} from '../lib/free-voice';
 
 export type SpeechState = 'idle' | 'recording' | 'transcribing';
 
@@ -10,6 +16,53 @@ export function shouldStopAfterSilence(
   now: number,
 ): boolean {
   return hasSpeech && silenceStartedAt !== null && now - silenceStartedAt >= 900;
+}
+
+function speechPreviewText(event: BrowserSpeechRecognitionResultEvent): string {
+  const parts: string[] = [];
+  for (let index = 0; index < event.results.length; index += 1) {
+    const transcript = event.results[index]?.[0]?.transcript;
+    if (transcript) parts.push(transcript);
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+export function startBrowserSpeechPreview(
+  Recognition: BrowserSpeechRecognitionCtor | null,
+  onTranscript: (text: string) => void,
+  language = typeof navigator === 'undefined' ? 'en-US' : navigator.language,
+): () => void {
+  if (!Recognition) return () => {};
+
+  let recognition: BrowserSpeechRecognition;
+  try {
+    recognition = new Recognition();
+  } catch {
+    return () => {};
+  }
+  let active = true;
+  recognition.lang = language;
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.onresult = (event) => {
+    if (active) onTranscript(speechPreviewText(event));
+  };
+  recognition.onerror = () => {};
+  try {
+    recognition.start();
+  } catch {
+    active = false;
+  }
+
+  return () => {
+    if (!active) return;
+    active = false;
+    try {
+      recognition.stop();
+    } catch {
+      // The browser may already have stopped recognition.
+    }
+  };
 }
 
 export function useSpeech(
@@ -25,6 +78,7 @@ export function useSpeech(
   const streamRef = useRef<MediaStream | null>(null);
   const backendRef = useRef<string | undefined>(undefined);
   const noticeShownRef = useRef(false);
+  const stopPreviewRef = useRef<(() => void) | null>(null);
 
   // Check whether server-side speech recognition is available before recording.
   useEffect(() => {
@@ -57,7 +111,26 @@ export function useSpeech(
       noticeShownRef.current = true;
     }
 
+    stopPreviewRef.current?.();
+    window.dispatchEvent(
+      new CustomEvent('friday-mode-speech-preview', {
+        detail: { text: '', state: 'listening' },
+      }),
+    );
+    stopPreviewRef.current = startBrowserSpeechPreview(
+      getSpeechRecognitionCtor(),
+      (text) => {
+        window.dispatchEvent(
+          new CustomEvent('friday-mode-speech-preview', {
+            detail: { text, state: 'listening' },
+          }),
+        );
+      },
+    );
+
     if (!navigator.mediaDevices?.getUserMedia) {
+      stopPreviewRef.current?.();
+      stopPreviewRef.current = null;
       setError('Microphone not supported in this browser');
       return;
     }
@@ -117,6 +190,8 @@ export function useSpeech(
       }, { once: true });
       setState('recording');
     } catch (err) {
+      stopPreviewRef.current?.();
+      stopPreviewRef.current = null;
       setError('Microphone access denied');
       setState('idle');
     }
@@ -130,6 +205,8 @@ export function useSpeech(
         return;
       }
 
+      stopPreviewRef.current?.();
+      stopPreviewRef.current = null;
       recorder.onstop = async () => {
         setState('transcribing');
 
