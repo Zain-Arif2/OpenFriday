@@ -1121,6 +1121,7 @@ def transcribe_command_pcm(
     *,
     model_name: str = "base",
     language: str = "",
+    server_port: int = 8000,
     notice_fn: Callable[[str], None] | None = None,
 ) -> str:
     """Transcribe wake-authorized PCM with Groq first, then local Whisper."""
@@ -1128,18 +1129,20 @@ def transcribe_command_pcm(
         return ""
 
     groq_key_available = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    wav_buffer = io.BytesIO()
+    with wave.open(wav_buffer, "wb") as wav_file:
+        wav_file.setnchannels(CHANNELS)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(SAMPLE_RATE)
+        wav_file.writeframes(pcm_int16)
+    wav_bytes = wav_buffer.getvalue()
+
     if groq_key_available:
         try:
             from openjarvis.speech.groq import GroqWhisperSTTBackend
 
-            wav_buffer = io.BytesIO()
-            with wave.open(wav_buffer, "wb") as wav_file:
-                wav_file.setnchannels(CHANNELS)
-                wav_file.setsampwidth(2)
-                wav_file.setframerate(SAMPLE_RATE)
-                wav_file.writeframes(pcm_int16)
             result = GroqWhisperSTTBackend().transcribe(
-                wav_buffer.getvalue(),
+                wav_bytes,
                 format="wav",
                 language=language or None,
             )
@@ -1152,7 +1155,26 @@ def transcribe_command_pcm(
             if notice_fn:
                 notice_fn(message)
     else:
-        message = "GROQ_API_KEY is not set; using local speech recognition."
+        try:
+            response = httpx.post(
+                f"http://127.0.0.1:{server_port}/v1/speech/transcribe",
+                files={"file": ("command.wav", wav_bytes, "audio/wav")},
+                data={"language": language},
+                timeout=30.0,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid local speech response")
+            text = str(payload.get("text") or "").strip()
+            fallback_notice = payload.get("fallback_notice")
+            if fallback_notice and notice_fn:
+                notice_fn(str(fallback_notice))
+            if text:
+                return text
+        except (httpx.HTTPError, ValueError, TypeError):
+            pass
+        message = "Groq Whisper is unavailable; using local speech recognition."
         write_daemon_log(message, level="WARN")
         if notice_fn:
             notice_fn(message)

@@ -157,6 +157,15 @@ def voice_daemon() -> None:
 )
 def daemon_start(detach: bool, port: int) -> None:
     """Start the hands-free OpenFriday voice daemon."""
+    from openjarvis.server.cloud_router import load_cloud_keys_into_environment
+
+    try:
+        load_cloud_keys_into_environment()
+    except (OSError, UnicodeError) as exc:
+        raise click.ClickException(
+            f"Unable to load saved cloud API keys ({type(exc).__name__})."
+        ) from None
+
     existing_pid = _read_pid()
     if existing_pid and process_alive(existing_pid):
         console.print(
@@ -535,6 +544,7 @@ def daemon_start(detach: bool, port: int) -> None:
                         ans_pcm,
                         model_name=cfg.stt_model,
                         language=cfg.stt_language,
+                        server_port=port,
                         notice_fn=lambda message: console.print(
                             f"[yellow]{escape(message)}[/yellow]"
                         ),
@@ -659,6 +669,7 @@ def daemon_start(detach: bool, port: int) -> None:
                                     cmd_pcm,
                                     model_name=cfg.stt_model,
                                     language=cfg.stt_language,
+                                    server_port=port,
                                     notice_fn=lambda message: console.print(
                                         f"[yellow]{message}[/yellow]"
                                     ),
@@ -688,6 +699,7 @@ def daemon_start(detach: bool, port: int) -> None:
                                     cmd_pcm,
                                     model_name=cfg.stt_model,
                                     language=cfg.stt_language,
+                                    server_port=port,
                                     notice_fn=lambda message: console.print(
                                         f"[yellow]{message}[/yellow]"
                                     ),

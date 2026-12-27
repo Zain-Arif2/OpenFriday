@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import tempfile
+import unicodedata
 from collections.abc import AsyncIterator
 from typing import Any, Sequence
 
@@ -69,9 +70,6 @@ def _load_keys() -> dict[str, str]:
                     if len(val) >= 2:
                         val = val[1:-1]
                 keys[k.strip()] = val
-    # Groq credentials are environment-only and must never be loaded from the
-    # legacy cloud-keys file.
-    keys.pop("GROQ_API_KEY", None)
     # Process env can override (e.g. during testing)
     for name in (
         "OPENAI_API_KEY",
@@ -108,8 +106,8 @@ def cloud_key_status() -> dict[str, bool]:
 def load_cloud_keys_into_environment() -> None:
     """Load saved local cloud keys at server startup without logging them."""
     for name, value in _load_keys().items():
-        if value:
-            os.environ.setdefault(name, value)
+        if value and not os.environ.get(name):
+            os.environ[name] = value
 
 
 def save_cloud_key(key_name: str, key_value: str) -> None:
@@ -122,11 +120,13 @@ def save_cloud_key(key_name: str, key_value: str) -> None:
         "OPENROUTER_API_KEY",
         "MINIMAX_API_KEY",
         "ATLASCLOUD_API_KEY",
+        "GROQ_API_KEY",
     }
     if key_name not in allowed:
         raise ValueError("Unsupported cloud provider key name")
-    if any(character in key_value for character in "\r\n\0"):
-        raise ValueError("API key contains an invalid character")
+    if any(unicodedata.category(character) == "Cc" for character in key_value):
+        raise ValueError("API key must not contain control characters")
+    key_value = key_value.strip()
 
     values: dict[str, str] = {}
     if _CLOUD_ENV_FILE.exists():

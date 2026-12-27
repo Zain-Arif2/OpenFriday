@@ -2304,6 +2304,59 @@ def test_groq_models_endpoint_explains_missing_environment_key(monkeypatch):
     }
 
 
+def test_groq_key_save_refreshes_models_immediately(tmp_path, monkeypatch):
+    from openjarvis.server import cloud_router, routes
+
+    monkeypatch.setattr(cloud_router, "_CLOUD_ENV_FILE", tmp_path / "cloud-keys.env")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "openjarvis.speech.groq.list_groq_chat_models",
+        lambda: ["llama-3.3-70b-versatile"],
+    )
+
+    async def reload_success(_request):
+        return {"status": "ok"}
+
+    monkeypatch.setattr(routes, "_reload_cloud_engine", reload_success)
+    client = TestClient(create_app(_make_engine(), "test-model", config=_test_config()))
+
+    save_response = client.post(
+        "/v1/cloud/keys",
+        json={"keyName": "GROQ_API_KEY", "keyValue": "  private-test-key  "},
+    )
+    models_response = client.get("/v1/cloud/groq/models")
+
+    assert save_response.status_code == 200
+    assert save_response.json()["configured"] is True
+    assert "private-test-key" not in save_response.text
+    assert models_response.status_code == 200
+    assert models_response.json()["configured"] is True
+    assert models_response.json()["models"] == [
+        {"id": "groq/llama-3.3-70b-versatile", "desc": "Groq chat model"}
+    ]
+    assert "private-test-key" not in models_response.text
+
+
+def test_groq_key_save_rejects_control_characters_without_echoing_key(
+    tmp_path, monkeypatch
+):
+    from openjarvis.server import cloud_router
+
+    path = tmp_path / "cloud-keys.env"
+    monkeypatch.setattr(cloud_router, "_CLOUD_ENV_FILE", path)
+    client = TestClient(create_app(_make_engine(), "test-model", config=_test_config()))
+
+    response = client.post(
+        "/v1/cloud/keys",
+        json={"keyName": "GROQ_API_KEY", "keyValue": "bad\nsecret"},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "API key must not contain control characters"
+    assert "bad" not in response.text
+    assert not path.exists()
+
+
 def test_groq_models_endpoint_surfaces_catalog_failure(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "server-only-test-key")
 

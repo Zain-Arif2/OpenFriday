@@ -90,10 +90,11 @@ Set the GitHub username in your terminal before starting Friday:
 $env:GITHUB_USER = "your-github-username"
 ```
 
-In macOS/Linux shells, use `export GITHUB_USER="your-github-username"`. The repository skills use only this environment variable and do not need a GitHub token for public repositories. Voice audio and voice-chat text are sent to Groq; ElevenLabs receives text for speech synthesis. Keep all service keys in the server process environment; they are not sent to the browser or written to files.
+In macOS/Linux shells, use `export GITHUB_USER="your-github-username"`. The repository skills use only this environment variable and do not need a GitHub token for public repositories. You can save the Groq key from Cloud Models; it is stored outside the repository in the same local credential storage used for other cloud providers (the desktop app uses the OS secure store). The key is not returned to the browser or logged. `GROQ_API_KEY` remains an environment-variable fallback.
 
-The voice service environment variable names are `GROQ_API_KEY`,
-`ELEVENLABS_API_KEY`, and `ELEVENLABS_VOICE_ID`.
+Voice audio and voice-chat text are sent to Groq; ElevenLabs receives reply text for speech synthesis. The voice service environment variable names are:
+
+`GROQ_API_KEY`, `ELEVENLABS_API_KEY`, and `ELEVENLABS_VOICE_ID`.
 
 ### OpenRouter cloud inference
 

@@ -35,7 +35,6 @@ interface CloudProvider {
   name: string;
   envKey: string;
   models: Array<{ id: string; desc: string }>;
-  serverManaged?: boolean;
 }
 
 const CLOUD_PROVIDERS: CloudProvider[] = [
@@ -88,7 +87,6 @@ const CLOUD_PROVIDERS: CloudProvider[] = [
     name: 'Groq',
     envKey: 'GROQ_API_KEY',
     models: [],
-    serverManaged: true,
   },
 ];
 
@@ -258,7 +256,7 @@ export function CommandPalette() {
   };
 
   const handleSaveKey = async (provider: CloudProvider, value: string) => {
-    const keyValue = value.trim();
+    const keyValue = value;
     setSavingKey(provider.envKey);
     setCloudKeyError(null);
 
@@ -266,6 +264,17 @@ export function CommandPalette() {
       await saveCloudKey(provider.envKey, keyValue);
       setApiKeys((prev) => ({ ...prev, [provider.envKey]: '' }));
       await refreshCloudKeyStatus();
+      if (provider.envKey === 'GROQ_API_KEY') {
+        await getGroqCloudModels()
+          .then((result) => {
+            setGroqConfigured(result.configured);
+            setGroqMessage(result.message || 'Set GROQ_API_KEY and restart');
+            setGroqModels(result.models);
+          })
+          .catch((e: unknown) => {
+            setCloudKeyError(e instanceof Error ? e.message : 'Failed to fetch Groq models');
+          });
+      }
       useAppStore.getState().addLogEntry({
         timestamp: Date.now(), level: 'info', category: 'model',
         message: `${provider.name} API key ${keyValue ? 'saved' : 'removed'}. Refreshing model list...`,
@@ -567,12 +576,12 @@ export function CommandPalette() {
               {CLOUD_PROVIDERS.map((provider) => {
                 const key = apiKeys[provider.envKey] || '';
                 const hasSavedKey = !!cloudKeyStatus[provider.envKey];
-                const hasKey = provider.serverManaged
+                const hasKey = provider.envKey === 'GROQ_API_KEY'
                   ? groqConfigured || hasSavedKey
                   : hasSavedKey || !!key.trim();
                 const isVisible = showKeys[provider.envKey];
                 const isSaving = savingKey === provider.envKey;
-                const providerModels = provider.serverManaged ? groqModels : provider.models;
+                const providerModels = provider.envKey === 'GROQ_API_KEY' ? groqModels : provider.models;
 
                 return (
                   <div key={provider.name} className="mb-4">
@@ -586,8 +595,7 @@ export function CommandPalette() {
                       )}
                     </div>
 
-                    {/* API keys for providers managed by the server stay server-side. */}
-                    {!provider.serverManaged && <div className="flex gap-1.5 mb-2">
+                    <div className="flex gap-1.5 mb-2">
                       <div className="flex-1 flex items-center rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
                         <Key size={12} className="ml-2.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
                         <input
@@ -627,8 +635,8 @@ export function CommandPalette() {
                           {isSaving ? 'Saving' : 'Remove'}
                         </button>
                       )}
-                    </div>}
-                    {provider.serverManaged && !hasKey && (
+                    </div>
+                    {provider.envKey === 'GROQ_API_KEY' && !hasKey && (
                       <div className="ml-5 mb-2 text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
                         {groqMessage}
                       </div>

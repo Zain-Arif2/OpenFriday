@@ -76,6 +76,31 @@ def test_daemon_uses_local_whisper_after_groq_failure(monkeypatch, tmp_path):
     assert notices == ["Groq Whisper is unavailable; using local speech recognition."]
 
 
+def test_daemon_uses_server_saved_groq_key_when_process_has_no_key(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    response = MagicMock()
+    response.json.return_value = {
+        "text": "server transcript",
+        "fallback_notice": None,
+    }
+    post = MagicMock(return_value=response)
+    monkeypatch.setattr(pipeline.httpx, "post", post)
+
+    text = pipeline.transcribe_command_pcm(
+        b"\x01\x00" * 160,
+        language="en",
+        server_port=8123,
+    )
+
+    assert text == "server transcript"
+    args, kwargs = post.call_args
+    assert args[0] == "http://127.0.0.1:8123/v1/speech/transcribe"
+    assert kwargs["files"]["file"][0] == "command.wav"
+    assert kwargs["files"]["file"][1].startswith(b"RIFF")
+    assert kwargs["data"] == {"language": "en"}
+    assert "GROQ_API_KEY" not in kwargs
+
+
 def test_daemon_chat_uses_server_groq_voice_route(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     response = MagicMock()

@@ -160,17 +160,36 @@ async def test_groq_chat_http_failure_is_clear_and_does_not_echo_key(monkeypatch
     assert captured["headers"]["Authorization"] == f"Bearer {secret}"
 
 
-def test_groq_key_is_environment_only(tmp_path, monkeypatch):
+def test_groq_key_persists_locally_and_is_loaded(tmp_path, monkeypatch):
     env_file = tmp_path / "cloud-keys.env"
-    env_file.write_text('GROQ_API_KEY="file-secret"\n', encoding="utf-8")
     monkeypatch.setattr(cloud_router, "_CLOUD_ENV_FILE", env_file)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
 
-    assert "GROQ_API_KEY" not in cloud_router._load_keys()
+    cloud_router.save_cloud_key("GROQ_API_KEY", "  local-groq-test-key  ")
+
+    assert cloud_router._load_keys()["GROQ_API_KEY"] == "local-groq-test-key"
+    assert cloud_router.cloud_key_status()["GROQ_API_KEY"] is True
+    assert env_file.read_text(encoding="utf-8") == (
+        'GROQ_API_KEY="local-groq-test-key"\n'
+    )
+    assert os.environ["GROQ_API_KEY"] == "local-groq-test-key"
+    assert "local-groq-test-key" not in str(cloud_router.cloud_key_status())
+
+    cloud_router.save_cloud_key("GROQ_API_KEY", "")
     assert cloud_router.cloud_key_status()["GROQ_API_KEY"] is False
-    with pytest.raises(ValueError, match="Unsupported cloud provider key"):
-        cloud_router.save_cloud_key("GROQ_API_KEY", "must-not-persist")
-    assert env_file.read_text(encoding="utf-8") == 'GROQ_API_KEY="file-secret"\n'
+
+
+@pytest.mark.parametrize("value", ["key\ninjected=value", "key\tvalue", "key\x7fvalue"])
+def test_save_cloud_key_rejects_control_characters(value, tmp_path, monkeypatch):
+    env_file = tmp_path / "cloud-keys.env"
+    monkeypatch.setattr(cloud_router, "_CLOUD_ENV_FILE", env_file)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="must not contain control characters"):
+        cloud_router.save_cloud_key("GROQ_API_KEY", value)
+
+    assert not env_file.exists()
+    assert "GROQ_API_KEY" not in os.environ
 
 
 @pytest.mark.asyncio
@@ -259,9 +278,7 @@ async def test_gui_reasoning_retry_happens_once_and_streams_once(monkeypatch):
 
         def raise_for_status(self):
             if self.status_code >= 400:
-                request = httpx.Request(
-                    "POST", "https://openrouter.ai/api/v1/chat/completions"
-                )
+                request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
                 response = httpx.Response(self.status_code, request=request)
                 raise httpx.HTTPStatusError(
                     "HTTP 400", request=request, response=response
@@ -344,7 +361,9 @@ async def test_openrouter_stream_reads_error_body_before_parsing(monkeypatch, ca
             return None
 
         def raise_for_status(self):
-            request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+            request = httpx.Request(
+                "POST", "https://openrouter.ai/api/v1/chat/completions"
+            )
             response = httpx.Response(400, request=request)
             raise httpx.HTTPStatusError("HTTP 400", request=request, response=response)
 

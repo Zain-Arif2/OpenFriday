@@ -2117,6 +2117,11 @@ async def groq_cloud_models():
     """Return Groq chat models without exposing the server-side API key."""
     import os
 
+    from openjarvis.server.cloud_router import _load_keys
+
+    effective_key = _load_keys().get("GROQ_API_KEY", "")
+    if effective_key:
+        os.environ["GROQ_API_KEY"] = effective_key
     if not os.environ.get("GROQ_API_KEY", "").strip():
         return {
             "configured": False,
@@ -2170,7 +2175,7 @@ async def save_cloud_key(request: Request):
     from openjarvis.server.cloud_router import save_cloud_key as persist_key
 
     try:
-        persist_key(key_name, key_value.strip())
+        persist_key(key_name, key_value)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 

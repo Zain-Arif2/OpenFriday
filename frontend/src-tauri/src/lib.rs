@@ -2183,6 +2183,7 @@ const MANAGED_CLOUD_KEY_NAMES: &[&str] = &[
     "OPENROUTER_API_KEY",
     "ATLASCLOUD_API_KEY",
     "MINIMAX_API_KEY",
+    "GROQ_API_KEY",
     "TAVILY_API_KEY",
 ];
 
@@ -2243,6 +2244,13 @@ fn managed_cloud_key_names() -> Vec<String> {
         if validate_cloud_key_name(&key_name).is_ok() {
             names.push(key_name);
         }
+    }
+
+    fn normalize_cloud_key_value(key_value: &str) -> Result<String, String> {
+        if key_value.chars().any(|character| character.is_control()) {
+            return Err("API key must not contain control characters".to_string());
+        }
+        Ok(key_value.trim().to_string())
     }
 
     names.sort();
@@ -2438,7 +2446,7 @@ async fn save_cloud_key(
     backend: tauri::State<'_, SharedBackend>,
     status: tauri::State<'_, SharedStatus>,
 ) -> Result<(), String> {
-    let key_value = key_value.trim().to_string();
+    let key_value = normalize_cloud_key_value(&key_value)?;
     secure_store_set(&key_name, &key_value)?;
 
     // Tell only our own ready child to hot-reload its cloud engine.  Posting to
@@ -3518,7 +3526,7 @@ mod tests {
         boot_plan, default_local_model, discard_pending_inference_setup_at,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
         format_uv_sync_failure, format_uv_sync_spawn_error, managed_cloud_key_names,
-        matching_installed_model, model_names_match, normalize_host,
+        matching_installed_model, model_names_match, normalize_cloud_key_value, normalize_host,
         parse_configured_inference_config, parse_ollama_model_names,
         persist_confirmed_inference_config_at, preferred_installed_model,
         project_root_near_executable, reload_cloud_keys_for_owned_backend_at,
@@ -3534,6 +3542,19 @@ mod tests {
     #[test]
     fn atlas_cloud_key_is_loaded_with_managed_desktop_keys() {
         assert!(managed_cloud_key_names().contains(&"ATLASCLOUD_API_KEY".to_string()));
+    }
+
+    #[test]
+    fn groq_cloud_key_is_managed_and_control_characters_are_rejected() {
+        assert!(managed_cloud_key_names().contains(&"GROQ_API_KEY".to_string()));
+        assert_eq!(
+            normalize_cloud_key_value("  test-groq-key  ").unwrap(),
+            "test-groq-key"
+        );
+        assert_eq!(
+            normalize_cloud_key_value("test\ngroq-key").unwrap_err(),
+            "API key must not contain control characters"
+        );
     }
 
     #[derive(Default)]
