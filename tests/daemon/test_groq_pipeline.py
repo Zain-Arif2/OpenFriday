@@ -112,7 +112,12 @@ def test_daemon_chat_uses_server_groq_voice_route(monkeypatch):
     poster = MagicMock(return_value=response)
     monkeypatch.setattr(pipeline.httpx, "post", poster)
 
-    reply = pipeline.ask_chat_local("hello", system_prompt="Friday", history=[])
+    reply = pipeline.ask_chat_local(
+        "hello",
+        system_prompt="Friday",
+        model="groq/meta-llama/selected",
+        history=[],
+    )
 
     assert reply == "Short answer."
     args, kwargs = poster.call_args
@@ -121,4 +126,5 @@ def test_daemon_chat_uses_server_groq_voice_route(monkeypatch):
         "text": "hello",
         "system_prompt": "Friday",
         "history": [],
+        "model": "groq/meta-llama/selected",
     }

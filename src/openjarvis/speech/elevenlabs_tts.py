@@ -66,14 +66,52 @@ def _request(
         # transport and decode errors can contain credential-bearing details.
         return read_response(response)
     except httpx.HTTPStatusError as exc:
+        message = _provider_error_message(exc.response, key)
+        detail = f": {message}" if message else ""
         raise RuntimeError(
-            f"ElevenLabs request failed (HTTP {exc.response.status_code})"
+            f"ElevenLabs request failed (HTTP {exc.response.status_code}){detail}"
         ) from None
     except Exception as exc:
         # Preserve the error category, never its message, headers, URL, or body.
         raise RuntimeError(
             f"ElevenLabs request failed ({type(exc).__name__})"
         ) from None
+
+
+def _provider_error_message(response: httpx.Response, api_key: str) -> str:
+    """Extract a short structured provider message without exposing credentials."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    detail = payload.get("detail")
+    error = payload.get("error")
+    candidates = [
+        detail.get("message") if isinstance(detail, dict) else None,
+        error.get("message") if isinstance(error, dict) else None,
+        payload.get("message"),
+    ]
+    message = next(
+        (
+            value.strip()
+            for value in candidates
+            if isinstance(value, str) and value.strip()
+        ),
+        "",
+    )
+    if not message:
+        return ""
+    message = message.replace(api_key, "[redacted]") if api_key else message
+    message = re.sub(r"(?i)\bbearer\s+\S+", "Bearer [redacted]", message)
+    message = re.sub(
+        r"(?i)\b(?:xi-api-key|authorization)\s*[:=]\s*\S+", "[redacted]", message
+    )
+    message = re.sub(r"(?i)\b(?:sk_|gsk_)[a-z0-9_-]{8,}", "[redacted]", message)
+    message = re.sub(r"https?://\S+", "[provider URL]", message)
+    message = re.sub(r"\s+", " ", message).strip()
+    return message[:200]
 
 
 def _voice_ids(response: httpx.Response) -> List[str]:

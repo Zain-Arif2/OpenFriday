@@ -78,6 +78,31 @@ def test_chat_uses_model_discovered_from_groq_api(monkeypatch):
     ]
 
 
+def test_chat_uses_explicit_model_without_listing_models(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    requests = []
+
+    def fake_post(url, **kwargs):
+        requests.append(kwargs["json"]["model"])
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Selected model."}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(
+        "openjarvis.speech.groq.httpx.get",
+        lambda *args, **kwargs: pytest.fail("explicit model should not list models"),
+    )
+    monkeypatch.setattr("openjarvis.speech.groq.httpx.post", fake_post)
+
+    assert groq_chat_completion("Hi", model="groq/meta-llama/selected") == (
+        "Selected model.",
+        "meta-llama/selected",
+    )
+    assert requests == ["meta-llama/selected"]
+
+
 def test_chat_rejects_missing_key_without_network(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr(

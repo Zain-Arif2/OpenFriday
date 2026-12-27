@@ -116,6 +116,23 @@ def test_status_errors_keep_status_without_provider_body(monkeypatch, operation)
     assert _KEY not in "".join(traceback.format_exception(caught.value))
 
 
+def test_status_error_exposes_safe_structured_provider_message(monkeypatch):
+    response = httpx.Response(
+        401,
+        json={"detail": {"status": "invalid_api_key", "message": f"Rejected {_KEY}"}},
+        request=httpx.Request("POST", "https://api.elevenlabs.io/v1/test"),
+    )
+    monkeypatch.setattr(elevenlabs_tts.httpx, "post", Mock(return_value=response))
+
+    with pytest.raises(RuntimeError) as caught:
+        ElevenLabsTTSBackend(api_key=_KEY).synthesize("hello")
+
+    assert str(caught.value) == (
+        "ElevenLabs request failed (HTTP 401): Rejected [redacted]"
+    )
+    assert _KEY not in str(caught.value)
+
+
 def test_invalid_voice_response_hides_provider_diagnostics(monkeypatch):
     response = Mock()
     response.json.side_effect = ValueError(f"malformed payload {_KEY}")

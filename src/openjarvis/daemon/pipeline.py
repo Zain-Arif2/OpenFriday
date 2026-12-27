@@ -730,7 +730,10 @@ def _synthesize_female_fallback(text: str) -> tuple[Any | None, str]:
                 f"ElevenLabs Friday TTS unavailable ({type(exc).__name__}).",
                 level="WARN",
             )
-            notice = "ElevenLabs is unavailable; using female Edge TTS."
+            notice = (
+                f"ElevenLabs failed ({_safe_elevenlabs_error(exc)}); "
+                "using female Edge TTS."
+            )
     else:
         notice = "ElevenLabs is not configured; using female Edge TTS."
 
@@ -752,7 +755,26 @@ def _synthesize_female_fallback(text: str) -> tuple[Any | None, str]:
             f"Edge Friday TTS unavailable ({type(exc).__name__}).",
             level="WARN",
         )
-        return None, "Online speech is unavailable; using a female system voice."
+        return (
+            None,
+            f"{notice} Online speech is unavailable; using a female system voice.",
+        )
+
+
+def _safe_elevenlabs_error(exc: Exception) -> str:
+    """Keep useful provider status text while removing credentials and URLs."""
+    message = str(exc).strip() or type(exc).__name__
+    key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    if key:
+        message = message.replace(key, "[redacted]")
+    message = re.sub(r"(?i)\bbearer\s+\S+", "Bearer [redacted]", message)
+    message = re.sub(
+        r"(?i)\b(?:xi-api-key|authorization)\s*[:=]\s*\S+", "[redacted]", message
+    )
+    message = re.sub(r"(?i)\b(?:sk_|gsk_)[a-z0-9_-]{8,}", "[redacted]", message)
+    message = re.sub(r"https?://\S+", "[provider URL]", message)
+    message = re.sub(r"\s+", " ", message).strip()
+    return message[:200] or type(exc).__name__
 
 
 def _play_windows_tts_audio(audio: bytes, audio_format: str) -> None:
@@ -856,7 +878,7 @@ def ask_chat_local(
     """Use Groq voice chat, then the configured local chat service."""
     url = f"http://127.0.0.1:{int(port)}/v1/chat/completions"
     poster = http_post or httpx.post
-    if os.environ.get("GROQ_API_KEY", "").strip() and http_post is None:
+    if http_post is None:
         try:
             response = poster(
                 f"http://127.0.0.1:{int(port)}/v1/speech/chat",
@@ -864,6 +886,7 @@ def ask_chat_local(
                     "text": text,
                     "system_prompt": system_prompt,
                     "history": history or [],
+                    "model": model,
                 },
                 timeout=30.0,
             )
@@ -871,14 +894,19 @@ def ask_chat_local(
             payload = response.json()
             reply = str(payload.get("reply") or "").strip()
             if reply:
-                if payload.get("fallback_notice") and notice_fn:
-                    notice_fn(str(payload["fallback_notice"]))
+                notice = payload.get("fallback_notice")
+                if notice and notice_fn:
+                    notice_fn(str(notice))
                 return reply
-        except Exception:
+        except Exception as exc:
             if notice_fn:
-                notice_fn("Groq chat is unavailable; using the local chat service.")
+                notice_fn(
+                    f"Friday voice service unavailable ({type(exc).__name__}); "
+                    "using the local chat service."
+                )
             write_daemon_log(
-                "Groq chat unavailable; continuing with the local chat service.",
+                f"Friday voice service unavailable ({type(exc).__name__}); "
+                "continuing with the local chat service.",
                 level="WARN",
             )
 

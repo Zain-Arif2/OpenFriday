@@ -6,6 +6,8 @@ import asyncio
 import inspect
 import json
 import logging
+import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -44,6 +46,7 @@ class FridayVoiceChatRequest(BaseModel):
     text: str
     system_prompt: str = ""
     history: Optional[List[Dict[str, str]]] = None
+    model: str = ""
 
 
 class MemoryStoreRequest(BaseModel):
@@ -1144,33 +1147,48 @@ async def transcribe_speech(request: Request):
 
 @speech_router.post("/chat")
 async def friday_voice_chat(request: Request, body: FridayVoiceChatRequest):
-    """Answer a /friday voice request with Groq, falling back to the local engine."""
+    """Answer with the selection, defaulting to Groq when a key is available."""
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Field 'text' is required.")
 
-    try:
+    selected_model = body.model.strip()
+    groq_key_available = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    groq_requested = selected_model.startswith("groq/")
+    use_groq = groq_requested or (not selected_model and groq_key_available)
+    groq_failure = ""
+
+    if use_groq:
         from openjarvis.speech.groq import groq_chat_completion
 
-        reply, model = await asyncio.to_thread(
-            groq_chat_completion,
-            text,
-            system_prompt=body.system_prompt,
-            history=body.history,
-        )
-        return {"reply": reply, "model": model, "fallback_notice": None}
-    except Exception as exc:
-        logger.warning(
-            "Groq voice chat unavailable; using local fallback (%s)",
-            type(exc).__name__,
-        )
+        try:
+            groq_model = selected_model if groq_requested else ""
+            reply, answered_model = await asyncio.to_thread(
+                groq_chat_completion,
+                text,
+                system_prompt=body.system_prompt,
+                history=body.history,
+                model=groq_model,
+            )
+            return {
+                "reply": reply,
+                "model": f"groq/{answered_model}",
+                "fallback_notice": None,
+            }
+        except Exception as exc:
+            groq_failure = _safe_voice_error(exc)
+            logger.warning(
+                "Groq voice chat failed (%s); trying configured fallback.",
+                groq_failure,
+            )
 
     try:
         from openjarvis.core.types import Message, Role
         from openjarvis.speech.groq import limit_reply_sentences
 
         engine = request.app.state.engine
-        model = request.app.state.model
+        fallback_model = str(request.app.state.model)
+        model = fallback_model if groq_failure else (selected_model or fallback_model)
         history = [
             Message(role=Role(item["role"]), content=item["content"])
             for item in (body.history or [])[-20:]
@@ -1197,17 +1215,42 @@ async def friday_voice_chat(request: Request, body: FridayVoiceChatRequest):
         reply = limit_reply_sentences(str(generated.get("content") or ""))
         if not reply:
             raise RuntimeError("The local model returned an empty reply.")
+        answered_model = str(generated.get("model") or model)
+        fallback_notice = None
+        if groq_failure:
+            failed_model = selected_model or "Groq default model"
+            fallback_notice = (
+                f"{failed_model} failed ({groq_failure}); answered with "
+                f"{answered_model}."
+            )
         return {
             "reply": reply,
-            "model": str(generated.get("model") or model),
-            "fallback_notice": "Groq is unavailable; using the configured local model.",
+            "model": answered_model,
+            "fallback_notice": fallback_notice,
         }
     except Exception as exc:
-        logger.warning("Local voice-chat fallback unavailable (%s)", type(exc).__name__)
+        logger.warning(
+            "Selected voice model and configured fallback unavailable (%s)",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=503,
-            detail="Groq voice chat and the configured local fallback are unavailable.",
+            detail="The selected voice model and configured fallback are unavailable.",
         ) from None
+
+
+def _safe_voice_error(exc: Exception) -> str:
+    """Return a short provider error without credentials or request details."""
+    message = str(exc).strip() or type(exc).__name__
+    for key_name in ("GROQ_API_KEY", "ELEVENLABS_API_KEY"):
+        secret = os.environ.get(key_name, "").strip()
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    message = re.sub(r"(?i)\bbearer\s+\S+", "Bearer [redacted]", message)
+    message = re.sub(r"(?i)\b(?:gsk_|sk-or-|sk-)[a-z0-9_-]{8,}", "[redacted]", message)
+    message = re.sub(r"https?://\S+", "[provider URL]", message)
+    message = re.sub(r"\s+", " ", message).strip()
+    return message[:240] or type(exc).__name__
 
 
 @speech_router.get("/health")
@@ -1375,8 +1418,9 @@ async def synthesize_friday_speech(body: SpeechSynthesizeRequest):
                 output_format="mp3",
             )
         except Exception as exc:
-            logger.warning("ElevenLabs Friday TTS unavailable (%s)", type(exc).__name__)
-            fallback_notice = "ElevenLabs is unavailable; using female Edge TTS."
+            reason = _safe_voice_error(exc)
+            logger.warning("ElevenLabs Friday TTS unavailable: %s", reason)
+            fallback_notice = f"ElevenLabs failed ({reason}); using female Edge TTS."
     else:
         fallback_notice = (
             "ElevenLabs is not configured with a voice ID; using female Edge TTS."
@@ -1398,8 +1442,15 @@ async def synthesize_friday_speech(body: SpeechSynthesizeRequest):
             )
         except Exception as exc:
             logger.warning("Edge Friday TTS unavailable (%s)", type(exc).__name__)
-            fallback_notice = (
-                "Online speech is unavailable; using a female system voice."
+            edge_notice = f"Edge TTS failed ({type(exc).__name__})."
+            fallback_notice = " ".join(
+                part
+                for part in (
+                    fallback_notice,
+                    edge_notice,
+                    "Using a female system voice.",
+                )
+                if part
             )
 
     if result is None and sys.platform == "win32":

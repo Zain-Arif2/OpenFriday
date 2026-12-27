@@ -744,6 +744,7 @@ export async function fridayVoiceChat(
   options: {
     system_prompt?: string;
     history?: Array<{ role: string; content: string }>;
+    model?: string;
   } = {},
   signal?: AbortSignal,
 ): Promise<{ reply: string; model: string; fallback_notice: string | null }> {
@@ -754,6 +755,7 @@ export async function fridayVoiceChat(
       text,
       system_prompt: options.system_prompt,
       history: options.history,
+      model: options.model,
     }),
     signal,
   });

@@ -74,13 +74,16 @@ def groq_chat_completion(
     *,
     system_prompt: str = "",
     history: list[dict[str, str]] | None = None,
+    model: str = "",
 ) -> tuple[str, str]:
     """Generate a concise reply using a chat model discovered from Groq."""
-    models = list_groq_chat_models()
-    model = next(
-        (candidate for candidate in models if "llama" in candidate.casefold()),
-        models[0],
-    )
+    model = model.removeprefix("groq/").strip()
+    if not model:
+        models = list_groq_chat_models()
+        model = next(
+            (candidate for candidate in models if "llama" in candidate.casefold()),
+            models[0],
+        )
     prompt = system_prompt.strip() or (
         "You are Friday, a practical personal assistant."
     )

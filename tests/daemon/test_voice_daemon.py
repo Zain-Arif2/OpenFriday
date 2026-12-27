@@ -388,7 +388,7 @@ def test_daemon_tts_uses_female_edge_when_elevenlabs_fails(
             pass
 
         def synthesize(self, *_args: object, **_kwargs: object):
-            raise RuntimeError("provider unavailable")
+            raise RuntimeError("HTTP 401 invalid test-key")
 
     class FakeEdge:
         def __init__(self, *, voice: str) -> None:
@@ -410,7 +410,11 @@ def test_daemon_tts_uses_female_edge_when_elevenlabs_fails(
     result, notice = _synthesize_female_fallback("Hello.")
 
     assert result.audio == b"edge-mp3"
-    assert notice == "ElevenLabs is unavailable; using female Edge TTS."
+    assert (
+        notice
+        == "ElevenLabs failed (HTTP 401 invalid [redacted]); using female Edge TTS."
+    )
+    assert "test-key" not in notice
 
 
 def test_daemon_tts_reports_when_no_female_online_voice_is_available(
@@ -433,4 +437,7 @@ def test_daemon_tts_reports_when_no_female_online_voice_is_available(
     result, notice = _synthesize_female_fallback("Hello.")
 
     assert result is None
-    assert notice == "Online speech is unavailable; using a female system voice."
+    assert notice == (
+        "ElevenLabs is not configured; using female Edge TTS. "
+        "Online speech is unavailable; using a female system voice."
+    )

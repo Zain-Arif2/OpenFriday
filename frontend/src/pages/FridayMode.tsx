@@ -742,6 +742,7 @@ export function FridayMode() {
       }
 
       const response = await fridayVoiceChat(trimmed, {
+        model: selectedModel,
         history: messages
           .slice(-12)
           .filter((message) => message.role === 'user' || message.role === 'assistant')

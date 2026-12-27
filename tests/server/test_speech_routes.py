@@ -210,6 +210,7 @@ def test_friday_voice_chat_returns_discovered_groq_model(monkeypatch):
 
     app = FastAPI()
     app.include_router(speech_router)
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
     with patch(
         "openjarvis.speech.groq.groq_chat_completion",
         return_value=("A concise answer.", "meta-llama/verified-model"),
@@ -219,7 +220,7 @@ def test_friday_voice_chat_returns_discovered_groq_model(monkeypatch):
     assert response.status_code == 200
     assert response.json() == {
         "reply": "A concise answer.",
-        "model": "meta-llama/verified-model",
+        "model": "groq/meta-llama/verified-model",
         "fallback_notice": None,
     }
 
@@ -231,32 +232,87 @@ def test_friday_voice_chat_uses_local_engine_fallback(monkeypatch):
 
     app = FastAPI()
     app.include_router(speech_router)
-    app.state.engine = SimpleNamespace(
-        generate=lambda messages, **kwargs: {
-            "content": "Local response.",
-            "model": "ollama/test",
-        }
+    generate = MagicMock(
+        return_value={"content": "Local response.", "model": "ollama/test"}
     )
+    app.state.engine = SimpleNamespace(generate=generate)
     app.state.model = "ollama/test"
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
     with patch(
         "openjarvis.speech.groq.groq_chat_completion",
-        side_effect=RuntimeError("provider unavailable"),
+        side_effect=RuntimeError("Groq chat returned HTTP 429."),
     ):
-        response = TestClient(app).post("/v1/speech/chat", json={"text": "Hi there"})
+        response = TestClient(app).post(
+            "/v1/speech/chat",
+            json={"text": "Hi there", "model": "groq/meta-llama/requested"},
+        )
 
     assert response.status_code == 200
     assert response.json()["reply"] == "Local response."
+    assert response.json()["model"] == "ollama/test"
     assert response.json()["fallback_notice"] == (
-        "Groq is unavailable; using the configured local model."
+        "groq/meta-llama/requested failed (Groq chat returned HTTP 429.); "
+        "answered with ollama/test."
     )
+    assert generate.call_args.kwargs["model"] == "ollama/test"
 
 
-def test_health_no_backend():
+def test_friday_voice_chat_passes_selected_groq_model(monkeypatch):
+    from fastapi import FastAPI
+
+    from openjarvis.server.api_routes import speech_router
+
+    app = FastAPI()
+    app.include_router(speech_router)
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    with patch(
+        "openjarvis.speech.groq.groq_chat_completion",
+        return_value=("Selected model replied.", "meta-llama/selected"),
+    ) as chat:
+        response = TestClient(app).post(
+            "/v1/speech/chat",
+            json={"text": "Hi there", "model": "groq/meta-llama/selected"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "groq/meta-llama/selected"
+    assert chat.call_args.kwargs["model"] == "groq/meta-llama/selected"
+
+
+def test_friday_voice_chat_uses_selected_non_groq_model():
+    from fastapi import FastAPI
+
+    from openjarvis.server.api_routes import speech_router
+
+    app = FastAPI()
+    app.include_router(speech_router)
+    app.state.engine = SimpleNamespace(
+        generate=lambda messages, **kwargs: {
+            "content": "Selected response.",
+            "model": kwargs["model"],
+        }
+    )
+    app.state.model = "ollama/default"
+    with patch("openjarvis.speech.groq.groq_chat_completion") as chat:
+        response = TestClient(app).post(
+            "/v1/speech/chat",
+            json={"text": "Hi there", "model": "openrouter/provider/model"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "openrouter/provider/model"
+    assert response.json()["fallback_notice"] is None
+    chat.assert_not_called()
+    assert response.json()["reply"] == "Selected response."
+
+
+def test_health_no_backend(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from openjarvis.server.api_routes import speech_router
 
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     app = FastAPI()
     app.state.speech_backend = None
     app.include_router(speech_router)
@@ -611,7 +667,7 @@ def test_friday_tts_falls_back_to_female_edge_voice(monkeypatch):
             pass
 
         def synthesize(self, text, **kwargs):
-            raise RuntimeError("limit reached")
+            raise RuntimeError("ElevenLabs request failed (HTTP 429): quota exceeded")
 
     class FakeEdgeTTS:
         def __init__(self, *, voice):
@@ -645,5 +701,6 @@ def test_friday_tts_falls_back_to_female_edge_voice(monkeypatch):
     assert response.content == b"edge-audio"
     assert calls["voice"] == "en-US-AriaNeural"
     assert response.headers["x-fallback-notice"] == (
-        "ElevenLabs is unavailable; using female Edge TTS."
+        "ElevenLabs failed (ElevenLabs request failed (HTTP 429): quota exceeded); "
+        "using female Edge TTS."
     )
