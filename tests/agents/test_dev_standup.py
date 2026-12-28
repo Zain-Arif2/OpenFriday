@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -151,6 +151,34 @@ def test_invented_repository_is_rejected_for_deterministic_data_template() -> No
     assert "tomorrow" not in result.content.lower()
 
 
+def test_dev_standup_rejects_unprovided_weekday_news_and_calendar() -> None:
+    today = date.today()
+    due = (today + timedelta(days=2)).isoformat()
+    pushed = (today - timedelta(days=40)).isoformat()
+    agent, engine = _agent(
+        _tool("task_tracker", f"aabbccdd: Ship release (due {due})"),
+        _tool(
+            "github_repos",
+            f"ActualRepo: 40d since push, 2 stars, 1 open issues [STALE], "
+            f"pushed_at={pushed}",
+        ),
+    )
+    engine.generate.return_value["content"] = (
+        f"Tasks: aabbccdd Ship release due {due} "
+        "(2 days from today), Monday.\n"
+        f"Repositories: ActualRepo - last pushed {pushed}, stale, "
+        "1 open issues. Today's news headline is invented and a calendar "
+        "event is fabricated."
+    )
+
+    result = agent.run("standup")
+
+    assert result.content == (
+        f"Tasks: aabbccdd Ship release - due {due} (2 days from today)\n"
+        f"Repositories: ActualRepo - last pushed {pushed}, stale, 1 open issues"
+    )
+
+
 def test_parse_data_computes_days_and_template_uses_only_source_entities() -> None:
     data = _parse_data(
         "aabbccdd: Review README (due 2027-01-15)",
@@ -208,6 +236,31 @@ def test_failed_github_still_reports_tasks_and_failure_plainly() -> None:
     assert "aabbccdd Review README" in result.content
     assert "Repositories: unavailable" in result.content
     assert "HTTP 403" in result.content
+
+
+def test_model_failure_logs_one_short_warning_and_uses_deterministic_data(
+    caplog,
+) -> None:
+    agent, engine = _agent(
+        _tool("task_tracker", "No open tasks."),
+        _tool("github_repos", "No repos configured."),
+    )
+    engine.generate.side_effect = TimeoutError("request details should not be logged")
+
+    result = agent.run("standup")
+
+    assert result.content == (
+        "Tasks: nothing to report.\nRepositories: nothing to report."
+    )
+    warnings = [
+        record
+        for record in caplog.records
+        if "dev_standup model call failed" in record.message
+    ]
+    assert len(warnings) == 1
+    assert "TimeoutError" in warnings[0].message
+    assert "request details" not in warnings[0].message
+    assert not warnings[0].exc_info
 
 
 def test_dev_standup_is_registered() -> None:

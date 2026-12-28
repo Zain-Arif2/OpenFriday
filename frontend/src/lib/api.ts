@@ -460,6 +460,25 @@ export async function fetchModels(): Promise<ModelInfo[]> {
   return data.data || [];
 }
 
+export async function fetchSelectedModel(): Promise<string> {
+  const res = await apiFetch('/v1/preferences/model');
+  if (!res.ok) throw new Error(`Failed to fetch selected model: ${res.status}`);
+  const data = await res.json();
+  return typeof data.model === 'string' ? data.model : '';
+}
+
+export async function saveSelectedModel(model: string): Promise<void> {
+  const res = await apiFetch('/v1/preferences/model', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`Failed to save selected model: ${detail}`);
+  }
+}
+
 export async function fetchRecommendedModel(): Promise<{ model: string; reason: string }> {
   const res = await apiFetch(`/v1/recommended-model`);
   if (!res.ok) return { model: '', reason: 'Failed to fetch' };

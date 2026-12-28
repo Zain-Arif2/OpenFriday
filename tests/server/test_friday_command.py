@@ -28,9 +28,13 @@ def test_friday_command_executes_open_chrome_folder_weather_and_compound(
     with (
         patch("openjarvis.core.config.load_config", return_value=cfg),
         patch("openjarvis.tools.open_app.subprocess.Popen") as popen_mock,
-        patch("openjarvis.tools.open_app.shutil.which", return_value=r"C:\Apps\chrome.exe"),
+        patch(
+            "openjarvis.tools.open_app.shutil.which", return_value=r"C:\Apps\chrome.exe"
+        ),
         patch("openjarvis.tools.open_app.os.startfile", create=True) as startfile_mock,
-        patch("openjarvis.tools.open_app.webbrowser.open", return_value=True) as wb_mock,
+        patch(
+            "openjarvis.tools.open_app.webbrowser.open", return_value=True
+        ) as wb_mock,
     ):
         r1 = client.post("/v1/friday/command", json={"text": "open chrome"})
         assert r1.status_code == 200
@@ -63,3 +67,28 @@ def test_friday_command_executes_open_chrome_folder_weather_and_compound(
     assert popen_mock.call_count == 2
     assert startfile_mock.call_count == 1
     assert wb_mock.call_count == 2
+
+
+def test_friday_standup_uses_saved_model(client: TestClient) -> None:
+    with (
+        patch("openjarvis.sdk.Jarvis") as assistant,
+        patch(
+            "openjarvis.core.model_preference.get_selected_model",
+            return_value="groq/meta-llama/saved-model",
+        ),
+    ):
+        instance = assistant.return_value.__enter__.return_value
+        instance.ask.return_value = (
+            "Tasks: nothing to report.\nRepositories: nothing to report."
+        )
+        response = client.post(
+            "/v1/friday/command",
+            json={"text": "Give me my standup"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["tool_name"] == "standup"
+    assistant.assert_called_once_with(model="groq/meta-llama/saved-model")
+    instance.ask.assert_called_once_with(
+        "standup", agent="dev_standup", tools=["task_tracker", "github_repos"]
+    )

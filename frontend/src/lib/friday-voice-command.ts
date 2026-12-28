@@ -14,12 +14,17 @@ const STANDUP_PHRASES = new Set([
   'today briefing',
   'todays briefing',
   'give me a briefing',
+  'give me my briefing',
+  'give me today briefing',
+  'daily briefing',
+  'morning briefing',
   'whats my day',
   'what is my day',
   'whats on my day',
   'what is on my day',
   'aaj ka plan',
   'aaj ka plan batao',
+  'aaj ki briefing do',
   'mera aaj ka plan',
   'mera aaj ka plan batao',
   'mera din ka plan batao',
@@ -111,7 +116,7 @@ function removeWakeWord(value: string): string {
 
 function parseTaskTitle(value: string): string | null {
   const patterns = [
-    /^(?:please\s+)?add\s+(?:a\s+)?task(?:\s+(?:called|named))?\s+(.+)$/i,
+    /^(?:please\s+)?add\s+(?:a\s+)?task(?:\s+(?:called|named))?[\s,;:-]+(.+)$/i,
     /^(?:please\s+)?task\s+add\s+karo\s+(.+)$/i,
     /^(?:ek\s+)?task\s+banao\s+(.+)$/i,
     /^(?:ek\s+)?kaam\s+add\s+karo\s+(.+)$/i,
@@ -119,7 +124,12 @@ function parseTaskTitle(value: string): string | null {
   ];
   for (const pattern of patterns) {
     const match = value.match(pattern);
-    const title = match?.[1]?.trim().replace(/[.!?]+$/, '').trim().replace(/^["']|["']$/g, '');
+    const title = match?.[1]
+      ?.trim()
+      .replace(/^(?:and|to)\s+/i, '')
+      .replace(/[.!?]+$/, '')
+      .trim()
+      .replace(/^["']|["']$/g, '');
     if (title) return title;
   }
   return null;

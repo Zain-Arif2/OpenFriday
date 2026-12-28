@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Search, Cpu, X, Download, Loader2, Trash2, Check, Cloud, Key, Eye, EyeOff } from 'lucide-react';
+import { toast } from 'sonner';
 import { useAppStore } from '../lib/store';
 import {
   pullModel,
@@ -10,6 +11,7 @@ import {
   getCloudKeyStatus,
   getGroqCloudModels,
   getOpenRouterFreeModels,
+  saveSelectedModel,
   saveCloudKey,
   type OpenRouterFreeModel,
 } from '../lib/api';
@@ -182,6 +184,16 @@ export function CommandPalette() {
 
   const handleSelect = async (modelId: string, owner?: string) => {
     const previousModel = selectedModel;
+    try {
+      await saveSelectedModel(modelId);
+    } catch (e: unknown) {
+      toast.error(
+        `Could not save this model for Friday and the CLI: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      );
+      return;
+    }
     setSelectedModel(modelId);
     setCommandPaletteOpen(false);
 
@@ -218,6 +230,7 @@ export function CommandPalette() {
         message: `Downloaded ${modelId}`,
       });
       await refreshModels();
+      await saveSelectedModel(modelId);
       setSelectedModel(modelId);
     } catch (e: any) {
       setPullError(e.message || 'Download failed');

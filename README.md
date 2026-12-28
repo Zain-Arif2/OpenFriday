@@ -60,14 +60,14 @@ Install Python 3.11+, [uv](https://docs.astral.sh/uv/), and [Ollama](https://oll
 ```powershell
 git clone --depth 1 --branch feature/openfriday https://github.com/Zain-Arif2/OpenFriday.git
 cd OpenFriday
-uv sync --extra speech
+uv sync --extra speech --extra daemon
 ollama pull qwen3.5:0.8b
 uv run friday init --preset friday --force
 ```
 
 macOS and Linux users can run the same commands in a terminal. The clean-clone proof used `uv sync` (without the optional speech extra), then `uv run friday init --preset friday --force` and `uv run friday ask "hello"`. The speech extra is included above for voice support. Set `OPENJARVIS_HOME` and `OPENJARVIS_CONFIG` first if initialization should use an isolated config directory. The model must be available in Ollama; run `ollama pull qwen3.5:0.8b` if needed.
 
-The preset selects Ollama, `qwen3.5:0.8b`, the orchestrator agent, and the built-in task and GitHub tools. Add `--extra dev` to install development tools too. For voice input, configure a working speech-to-text backend and microphone; speech output also needs a supported text-to-speech backend. The `speech` extra installs the local Faster Whisper STT dependencies. On Windows, use PowerShell for the commands above. On macOS/Linux, run them in a terminal. `uv run` works on both and keeps the project environment active for each command.
+The preset selects Ollama, `qwen3.5:0.8b`, the orchestrator agent, the built-in task and GitHub tools, and ElevenLabs as the preferred TTS backend. It does not select paid OpenRouter TTS. Add `--extra dev` to install development tools too. For voice input, configure a working speech-to-text backend and microphone. The `speech` extra installs local Faster Whisper dependencies; `daemon` includes Edge TTS for the speech fallback. On Windows, use PowerShell for the commands above. On macOS/Linux, run them in a terminal. `uv run` works on both and keeps the project environment active for each command.
 
 ## Configure
 
@@ -105,6 +105,12 @@ The web model picker uses the local server model by default. Set the
 that model the first choice in the GUI. `FRIDAY_CLOUD_REASONING` accepts
 `off` or `low`; it applies only to supported OpenRouter reasoning models and
 falls back once if the provider rejects the reasoning option.
+
+The model selected from the GUI is saved locally as a model name only, then
+restored in Friday mode and used by `friday standup` and the Python SDK. For
+example, `friday standup --no-speak --model groq/meta-llama/model-id` overrides
+that saved choice for one run. Groq requests use the same local credential
+storage and environment-key fallback as the web server.
 
 ```powershell
 $cloudModel = "openrouter/google/gemma-4-26b-a4b-it:free"
@@ -192,6 +198,10 @@ female `en-US-AriaNeural` Edge voice, then a female browser or Windows SAPI
 voice. The configured ElevenLabs voice ID must identify a female voice; Friday
 does not select a male default. Skills such as `task-triage` and
 `repo-health-check` remain deterministic and do not call a model.
+Set `ELEVENLABS_API_KEY` and a female `ELEVENLABS_VOICE_ID` in the server
+environment to use ElevenLabs. If it is unavailable or fails, Edge TTS is used
+when installed; the `/friday` page can use its browser voice if server TTS
+providers are unavailable.
 
 ## Try it
 

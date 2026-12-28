@@ -23,10 +23,6 @@ _REPO_LINE = re.compile(
     r"(?P<issues>\d+) open issues(?P<stale> \[STALE\])?"
     r"(?:, pushed_at=(?P<pushed>\d{4}-\d{2}-\d{2}))?$"
 )
-_TASK_ID = re.compile(r"\b[a-fA-F0-9]{8}\b")
-_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-_RELATIVE_DATE = re.compile(r"\b(?:tomorrow|yesterday|next week|last week)\b", re.I)
-_REPO_LABEL = re.compile(r"\brepositories\s*:\s*([^\n]+)", re.I)
 
 
 def _parse_data(task_report: str, repo_report: str, today: date) -> dict[str, Any]:
@@ -119,79 +115,8 @@ def _deterministic_standup(data: dict[str, Any]) -> str:
 
 
 def _model_answer_is_grounded(content: str, data: dict[str, Any]) -> bool:
-    """Accept only the required two-line format with source-backed facts."""
-    lines = [line.strip() for line in content.splitlines() if line.strip()]
-    if (
-        len(lines) != 2
-        or not lines[0].casefold().startswith("tasks:")
-        or not lines[1].casefold().startswith("repositories:")
-        or _RELATIVE_DATE.search(content)
-    ):
-        return False
-
-    task_map = {task["id"].casefold(): task for task in data["tasks"]}
-    found_ids = _TASK_ID.findall(lines[0])
-    if any(task_id.casefold() not in task_map for task_id in found_ids):
-        return False
-    if data["tasks"] and not found_ids:
-        return False
-    for task_id in found_ids:
-        task = task_map[task_id.casefold()]
-        if task["title"] not in lines[0]:
-            return False
-        if task["due_date"] and (
-            task["due_date"] not in lines[0]
-            or str(task["days_until_due"]) not in lines[0]
-        ):
-            return False
-
-    dates = {
-        value
-        for value in [data["today"]]
-        + [task["due_date"] for task in data["tasks"]]
-        + [repo["last_pushed"] for repo in data["repositories"]]
-        if value
-    }
-    if not set(_DATE.findall(content)).issubset(dates):
-        return False
-
-    label = _REPO_LABEL.search(lines[1])
-    if data["repositories"] and not label:
-        return False
-    repo_map = {repo["name"].casefold(): repo for repo in data["repositories"]}
-    if label:
-        for entry in label[1].split(";"):
-            repo = next(
-                (
-                    value
-                    for name, value in sorted(
-                        repo_map.items(), key=lambda pair: len(pair[0]), reverse=True
-                    )
-                    if entry.strip().casefold().startswith(name)
-                ),
-                None,
-            )
-            if repo is None:
-                return False
-            expected = (
-                repo["last_pushed"],
-                "stale" if repo["stale"] else "recent",
-                f"{repo['open_issues']} open issues",
-            )
-            if any(fact not in entry for fact in expected):
-                return False
-
-    if not data["tasks"] and not data["task_error"]:
-        if "nothing to report" not in lines[0].casefold():
-            return False
-    if not data["repositories"] and not data["repo_error"]:
-        if "nothing to report" not in lines[1].casefold():
-            return False
-    if data["task_error"] and data["task_error"].casefold() not in lines[0].casefold():
-        return False
-    if data["repo_error"] and data["repo_error"].casefold() not in lines[1].casefold():
-        return False
-    return True
+    """Accept model text only when it exactly matches the data-only renderer."""
+    return content.strip() == _deterministic_standup(data)
 
 
 @AgentRegistry.register("dev_standup")
@@ -251,10 +176,11 @@ class DevStandupAgent(ToolUsingAgent):
             "You are Friday, the assistant of OpenFriday. Write a plain-text "
             "standup under 120 words using ONLY the JSON DATA supplied by the "
             "user. Never invent repositories, task IDs, dates, counts, or status. "
-            "Use absolute dates and the provided days_until_due values; do not "
-            "say tomorrow/yesterday. If a section has no data, say 'nothing to "
-            "report'; if a source failed, repeat its error briefly. No motivational "
-            "filler. Format exactly two lines beginning 'Tasks:' and 'Repositories:'. "
+            "Never add news, calendar events, weekdays, or other sources. Use "
+            "absolute dates and the provided days_until_due values; do not say "
+            "tomorrow/yesterday. If a section has no data, say 'nothing to report'; "
+            "if a source failed, repeat its error briefly. No motivational filler. "
+            "Format exactly two lines beginning 'Tasks:' and 'Repositories:'. "
             "For every task include its exact id, title, due date and day count. "
             "For every repository include its exact name, last_pushed date, stale "
             "or recent status, and open_issues count. List stale repositories first."
@@ -276,9 +202,10 @@ class DevStandupAgent(ToolUsingAgent):
                 if not _model_answer_is_grounded(content, data):
                     output_path = "deterministic_ungrounded_model_answer"
                     content = _deterministic_standup(data)
-            except Exception:
-                logger.exception(
-                    "dev_standup model call failed; using deterministic DATA"
+            except Exception as exc:
+                logger.warning(
+                    "dev_standup model call failed (%s); using deterministic DATA",
+                    type(exc).__name__,
                 )
                 output_path = "deterministic_model_error"
                 content = _deterministic_standup(data)

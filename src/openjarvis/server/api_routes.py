@@ -1174,6 +1174,10 @@ async def friday_voice_chat(request: Request, body: FridayVoiceChatRequest):
         raise HTTPException(status_code=400, detail="Field 'text' is required.")
 
     selected_model = body.model.strip()
+    if not selected_model:
+        from openjarvis.core.model_preference import get_selected_model
+
+        selected_model = get_selected_model()
     groq_key_available = bool(os.environ.get("GROQ_API_KEY", "").strip())
     groq_requested = selected_model.startswith("groq/")
     use_groq = groq_requested or (not selected_model and groq_key_available)

@@ -12,7 +12,14 @@ import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
-import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
+import {
+  fetchModels,
+  fetchSelectedModel,
+  fetchServerInfo,
+  fetchSavings,
+  submitSavings,
+  isTauri,
+} from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
@@ -35,6 +42,7 @@ export default function App() {
   }, []);
   const prevModelRef = useRef<string>('');
   const setModels = useAppStore((s) => s.setModels);
+  const setSelectedModel = useAppStore((s) => s.setSelectedModel);
   const setModelsLoading = useAppStore((s) => s.setModelsLoading);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setServerInfo = useAppStore((s) => s.setServerInfo);
@@ -81,17 +89,31 @@ export default function App() {
     if (!setupDone) return;
     let cancelled = false;
     setModelsLoading(true);
-    fetchModels()
+    const modelsPromise = fetchModels()
       .then((m) => {
         if (!cancelled) setModels(m);
       })
       // Preserve models already loaded by setup if this refresh fails.
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setModelsLoading(false);
+      .catch(() => {});
+    const preferencePromise = fetchSelectedModel()
+      .then((preferredModel) => {
+        if (!cancelled && preferredModel) setSelectedModel(preferredModel);
+      })
+      .catch((error: unknown) => {
+        useAppStore.getState().addLogEntry({
+          timestamp: Date.now(),
+          level: 'warning',
+          category: 'model',
+          message: `Could not restore the saved model selection: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        });
       });
+    void Promise.all([modelsPromise, preferencePromise]).finally(() => {
+      if (!cancelled) setModelsLoading(false);
+    });
     return () => { cancelled = true; };
-  }, [setupDone, setModels, setModelsLoading]);
+  }, [setupDone, setModels, setModelsLoading, setSelectedModel]);
 
   // Fetch server info
   useEffect(() => {

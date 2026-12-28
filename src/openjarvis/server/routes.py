@@ -1328,6 +1328,34 @@ async def list_models(request: Request) -> ModelListResponse:
     )
 
 
+@router.get("/v1/preferences/model")
+async def get_model_preference() -> dict[str, str]:
+    """Return the saved model name without exposing provider credentials."""
+    from openjarvis.core.model_preference import get_selected_model
+
+    return {"model": get_selected_model()}
+
+
+@router.put("/v1/preferences/model")
+async def put_model_preference(request: Request) -> dict[str, str]:
+    """Persist the selected model identifier outside the repository."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON request") from None
+    model = body.get("model") if isinstance(body, dict) else None
+    if not isinstance(model, str):
+        raise HTTPException(status_code=400, detail="Field 'model' is required.")
+
+    from openjarvis.core.model_preference import save_selected_model
+
+    try:
+        saved_model = save_selected_model(model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"model": saved_model}
+
+
 @router.post("/v1/models/pull")
 async def pull_model(request: Request):
     """Pull / download a model from the Ollama registry."""
@@ -1985,8 +2013,10 @@ async def friday_command(request: Request):
 
             def _run_standup() -> str:
                 from openjarvis.sdk import Jarvis
+                from openjarvis.core.model_preference import get_selected_model
 
-                with Jarvis() as assistant:
+                selected_model = get_selected_model() or None
+                with Jarvis(model=selected_model) as assistant:
                     return assistant.ask(
                         "standup",
                         agent="dev_standup",

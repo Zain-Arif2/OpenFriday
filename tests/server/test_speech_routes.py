@@ -322,6 +322,30 @@ def test_friday_voice_chat_passes_selected_groq_model(monkeypatch):
     assert chat.call_args.kwargs["model"] == "groq/meta-llama/selected"
 
 
+def test_friday_voice_chat_uses_saved_model_when_request_has_none(monkeypatch):
+    from fastapi import FastAPI
+
+    from openjarvis.server.api_routes import speech_router
+
+    app = FastAPI()
+    app.include_router(speech_router)
+    with (
+        patch(
+            "openjarvis.core.model_preference.get_selected_model",
+            return_value="groq/meta-llama/saved-model",
+        ),
+        patch(
+            "openjarvis.speech.groq.groq_chat_completion",
+            return_value=("Saved model replied.", "meta-llama/saved-model"),
+        ) as chat,
+    ):
+        response = TestClient(app).post("/v1/speech/chat", json={"text": "Hi there"})
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "groq/meta-llama/saved-model"
+    assert chat.call_args.kwargs["model"] == "groq/meta-llama/saved-model"
+
+
 def test_friday_voice_chat_uses_selected_non_groq_model():
     from fastapi import FastAPI
 

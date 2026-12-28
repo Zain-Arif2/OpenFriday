@@ -30,6 +30,23 @@ describe('parseFridayVoiceCommand', () => {
   });
 
   it.each([
+    'Give me my briefing.',
+    'GIVE ME MY BRIEFING!!!',
+    'Give me today briefing',
+    'Give me today briefing?',
+    "today's briefing",
+    'daily briefing',
+    'DAILY BRIEFING.',
+    'morning briefing',
+    'Morning briefing,',
+    'aaj ki briefing do',
+  ])('routes briefing transcript "%s" to dev_standup', (transcript) => {
+    const command = parseFridayVoiceCommand(transcript);
+    expect(command).toEqual({ type: 'standup' });
+    expect(command && getFridayActionCommand(command)).toBe('standup');
+  });
+
+  it.each([
     ['briefing', 'standup'],
     ['my tasks', 'triage my tasks'],
     ['check my repos', 'check my repos'],
@@ -45,8 +62,14 @@ describe('parseFridayVoiceCommand', () => {
     ['task add karo README update', 'README update'],
     ['ek task banao Buy milk', 'Buy milk'],
     ['ek kaam add karo Send the report', 'Send the report'],
+    ['Add a task and record a demo video', 'record a demo video'],
+    ['Add a task to record a demo video', 'record a demo video'],
+    ['Add task and record a demo video', 'record a demo video'],
+    ['Add task to record a demo video', 'record a demo video'],
   ])('extracts task title from "%s" without saving it', (utterance, title) => {
-    expect(parseFridayVoiceCommand(utterance)).toEqual({ type: 'add-task', title });
+    const command = parseFridayVoiceCommand(utterance);
+    expect(command).toEqual({ type: 'add-task', title });
+    expect(command && getFridayActionCommand(command)).toBe(`add task ${title}`);
   });
 
   it('leaves unrelated speech for normal chat', () => {

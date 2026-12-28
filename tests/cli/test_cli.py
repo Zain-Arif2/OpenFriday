@@ -256,6 +256,7 @@ class TestCLI:
         assert config.engine.default == "ollama"
         assert config.intelligence.default_model == "qwen3.5:0.8b"
         assert config.agent.default_agent == "orchestrator"
+        assert config.speech.tts_backend == "elevenlabs"
         assert {"github_repos", "task_tracker", "think", "calculator"}.issubset(
             {tool.strip() for tool in config.tools.enabled.split(",")}
         )

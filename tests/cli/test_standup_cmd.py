@@ -16,7 +16,10 @@ def test_standup_no_speak_prints_agent_briefing() -> None:
     jarvis.__enter__ = Mock(return_value=assistant)
     jarvis.__exit__ = Mock(return_value=False)
 
-    with patch("openjarvis.sdk.Jarvis", return_value=jarvis):
+    with (
+        patch("openjarvis.sdk.Jarvis", return_value=jarvis),
+        patch("openjarvis.core.model_preference.get_selected_model", return_value=""),
+    ):
         result = CliRunner().invoke(cli, ["standup", "--no-speak"])
 
     assert result.exit_code == 0, result.output
@@ -56,6 +59,34 @@ def test_standup_passes_engine_and_model_overrides() -> None:
     )
 
 
+def test_standup_uses_saved_model_unless_cli_overrides_it() -> None:
+    assistant = Mock()
+    assistant.ask.return_value = "Saved-model standup."
+    jarvis = Mock()
+    jarvis.__enter__ = Mock(return_value=assistant)
+    jarvis.__exit__ = Mock(return_value=False)
+
+    with (
+        patch("openjarvis.sdk.Jarvis", return_value=jarvis) as jarvis_class,
+        patch(
+            "openjarvis.core.model_preference.get_selected_model",
+            return_value="groq/meta-llama/saved-model",
+        ),
+    ):
+        saved = CliRunner().invoke(cli, ["standup", "--no-speak"])
+        assert saved.exit_code == 0, saved.output
+        jarvis_class.assert_called_once_with(model="groq/meta-llama/saved-model")
+
+        jarvis_class.reset_mock()
+        overridden = CliRunner().invoke(
+            cli,
+            ["standup", "--no-speak", "--model", "qwen3.5:4b"],
+        )
+
+    assert overridden.exit_code == 0, overridden.output
+    jarvis_class.assert_called_once_with(model="qwen3.5:4b")
+
+
 def test_standup_speaks_by_default() -> None:
     assistant = Mock()
     assistant.ask.return_value = "A short standup."
@@ -66,6 +97,7 @@ def test_standup_speaks_by_default() -> None:
     with (
         patch("openjarvis.sdk.Jarvis", return_value=jarvis),
         patch("openjarvis.cli._voice_chat.speak") as speak,
+        patch("openjarvis.core.model_preference.get_selected_model", return_value=""),
     ):
         result = CliRunner().invoke(cli, ["standup"])
 
@@ -81,7 +113,10 @@ def test_standup_quiet_suppresses_banner() -> None:
     jarvis.__enter__ = Mock(return_value=assistant)
     jarvis.__exit__ = Mock(return_value=False)
 
-    with patch("openjarvis.sdk.Jarvis", return_value=jarvis):
+    with (
+        patch("openjarvis.sdk.Jarvis", return_value=jarvis),
+        patch("openjarvis.core.model_preference.get_selected_model", return_value=""),
+    ):
         result = CliRunner().invoke(cli, ["--quiet", "standup", "--no-speak"])
 
     assert result.exit_code == 0, result.output

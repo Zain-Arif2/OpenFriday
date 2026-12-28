@@ -41,6 +41,10 @@ def standup(
     try:
         from openjarvis.sdk import Jarvis
 
+        if model is None:
+            from openjarvis.core.model_preference import get_selected_model
+
+            model = get_selected_model() or None
         options = {}
         if engine is not None:
             options["engine_key"] = engine

@@ -194,7 +194,7 @@ class Jarvis:
         """Return the OpenJarvis version string."""
         return openjarvis.__version__
 
-    def _ensure_engine(self) -> None:
+    def _ensure_engine(self, model: Optional[str] = None) -> None:
         """Lazily initialize the inference engine."""
         if self._engine is not None:
             return
@@ -205,15 +205,38 @@ class Jarvis:
         except ImportError:
             pass
 
-        pref = self._config.intelligence.preferred_engine
-        engine_key = self._engine_key or pref or None
-        resolved = get_engine(self._config, engine_key)
-        if resolved is None:
-            raise RuntimeError(
-                "No inference engine available. "
-                "Make sure an engine is running (e.g. ollama serve)."
+        from openjarvis.core.model_preference import get_selected_model
+
+        saved_model = get_selected_model()
+        selected_model = (
+            model
+            or self._model_override
+            or saved_model
+            or self._config.intelligence.default_model
+            or self._config.intelligence.fallback_model
+        )
+        from openjarvis.server.cloud_router import is_cloud_model
+
+        if selected_model and is_cloud_model(selected_model):
+            from openjarvis.engine.cloud_router import CloudRouterEngine
+
+            self._resolved_engine_key = "cloud_router"
+            engine = CloudRouterEngine()
+        else:
+            pref = self._config.intelligence.preferred_engine
+            has_explicit_model = bool(model or self._model_override or saved_model)
+            engine_key = self._engine_key or (pref if not has_explicit_model else None)
+            resolved = get_engine(
+                self._config, engine_key, model=selected_model or None
             )
-        self._resolved_engine_key, engine = resolved
+            if resolved is None:
+                resolved = get_engine(self._config, engine_key)
+            if resolved is None:
+                raise RuntimeError(
+                    "No inference engine available. "
+                    "Make sure an engine is running (e.g. ollama serve)."
+                )
+            self._resolved_engine_key, engine = resolved
 
         # Apply security guardrails
         from openjarvis.security import setup_security
@@ -287,7 +310,7 @@ class Jarvis:
 
         Returns a dict with keys: content, usage, tool_results (if agent mode).
         """
-        self._ensure_engine()
+        self._ensure_engine(model=model or self._model_override)
         if temperature is None:
             temperature = self._config.intelligence.temperature
         if max_tokens is None:
@@ -357,7 +380,7 @@ class Jarvis:
         context: bool = True,
     ) -> AsyncIterator[str]:
         """Stream tokens as they are generated. Yields token strings."""
-        self._ensure_engine()
+        self._ensure_engine(model=model or self._model_override)
         if temperature is None:
             temperature = self._config.intelligence.temperature
         if max_tokens is None:
@@ -400,7 +423,7 @@ class Jarvis:
         The final dict has ``done: True`` along with the full concatenated
         ``content``, ``model``, and ``engine`` keys.
         """
-        self._ensure_engine()
+        self._ensure_engine(model=model or self._model_override)
         if temperature is None:
             temperature = self._config.intelligence.temperature
         if max_tokens is None:
@@ -441,6 +464,11 @@ class Jarvis:
 
     def _resolve_model(self, query: str) -> Optional[str]:
         """Resolve model using config fallback chain."""
+        from openjarvis.core.model_preference import get_selected_model
+
+        selected_model = get_selected_model()
+        if selected_model:
+            return selected_model
         if self._config.intelligence.default_model:
             return self._config.intelligence.default_model
         # Try first available from engine
