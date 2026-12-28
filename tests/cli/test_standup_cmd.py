@@ -30,6 +30,33 @@ def test_standup_no_speak_prints_agent_briefing() -> None:
     )
 
 
+def test_standup_prints_deterministic_data_when_model_initialization_fails() -> None:
+    with (
+        patch(
+            "openjarvis.sdk.Jarvis",
+            side_effect=RuntimeError("Ollama returned 404: model was not found"),
+        ),
+        patch("openjarvis.core.model_preference.get_selected_model", return_value=""),
+        patch(
+            "openjarvis.agents.dev_standup.deterministic_standup_from_tools",
+            return_value=(
+                "Tasks: aabbccdd Review README\n"
+                "Repositories: ActualRepo\n"
+                "IT News: unavailable."
+            ),
+        ),
+    ):
+        result = CliRunner().invoke(cli, ["standup", "--no-speak"])
+
+    assert result.exit_code == 0, result.output
+    assert "Model unavailable" in result.output
+    assert "aabbccdd Review README" in result.output
+    assert "Repositories: ActualRepo" in result.output
+    assert "IT News: unavailable." in result.output
+    assert "Ollama returned 404" not in result.output
+    assert "Could not generate the standup" not in result.output
+
+
 def test_standup_passes_engine_and_model_overrides() -> None:
     assistant = Mock()
     assistant.ask.return_value = "Cloud standup."

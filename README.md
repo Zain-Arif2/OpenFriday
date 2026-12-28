@@ -112,6 +112,8 @@ restored in Friday mode and used by `friday standup` and the Python SDK. For
 example, `friday standup --no-speak --model groq/meta-llama/model-id` overrides
 that saved choice for one run. Groq requests use the same local credential
 storage and environment-key fallback as the web server.
+When no model has been saved and a Groq key is available, the CLI and SDK use
+`groq/llama-3.3-70b-versatile` instead of the configured local default.
 
 ```powershell
 $cloudModel = "openrouter/google/gemma-4-26b-a4b-it:free"

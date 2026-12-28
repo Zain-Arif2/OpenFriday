@@ -1173,6 +1173,18 @@ async def friday_voice_chat(request: Request, body: FridayVoiceChatRequest):
     if not text:
         raise HTTPException(status_code=400, detail="Field 'text' is required.")
 
+    from openjarvis.core.persona import CURRENT_FACTS_GROUNDING_POLICY
+
+    system_prompt = "\n\n".join(
+        part
+        for part in (
+            body.system_prompt.strip()
+            or "You are Friday, a practical personal assistant.",
+            CURRENT_FACTS_GROUNDING_POLICY,
+            "Reply concisely in one or two short sentences.",
+        )
+        if part
+    )
     selected_model = body.model.strip()
     if not selected_model:
         from openjarvis.core.model_preference import get_selected_model
@@ -1191,7 +1203,7 @@ async def friday_voice_chat(request: Request, body: FridayVoiceChatRequest):
             reply, answered_model = await asyncio.to_thread(
                 groq_chat_completion,
                 text,
-                system_prompt=body.system_prompt,
+                system_prompt=system_prompt,
                 history=body.history,
                 model=groq_model,
             )
@@ -1224,12 +1236,7 @@ async def friday_voice_chat(request: Request, body: FridayVoiceChatRequest):
             [
                 Message(
                     role=Role.SYSTEM,
-                    content=(
-                        f"{body.system_prompt.strip()} "
-                        if body.system_prompt.strip()
-                        else "You are Friday, a practical personal assistant. "
-                    )
-                    + "Reply concisely in one or two short sentences.",
+                    content=system_prompt,
                 ),
                 *history,
                 Message(role=Role.USER, content=text),

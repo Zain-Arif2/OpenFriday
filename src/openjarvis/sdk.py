@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -17,6 +18,20 @@ from openjarvis.telemetry.instrumented_engine import InstrumentedEngine
 from openjarvis.telemetry.store import TelemetryStore
 
 logger = logging.getLogger(__name__)
+_DEFAULT_GROQ_MODEL = "groq/llama-3.3-70b-versatile"
+
+
+def _default_groq_model_if_available() -> str | None:
+    from openjarvis.server.cloud_router import cloud_key_status
+
+    if not cloud_key_status().get("GROQ_API_KEY", False):
+        return None
+    configured_model = os.environ.get("FRIDAY_CLOUD_MODEL", "").strip()
+    return (
+        configured_model
+        if configured_model.startswith("groq/")
+        else _DEFAULT_GROQ_MODEL
+    )
 
 
 class MemoryHandle:
@@ -208,10 +223,11 @@ class Jarvis:
         from openjarvis.core.model_preference import get_selected_model
 
         saved_model = get_selected_model()
+        selected_model = model or self._model_override or saved_model
+        if not selected_model:
+            selected_model = _default_groq_model_if_available()
         selected_model = (
-            model
-            or self._model_override
-            or saved_model
+            selected_model
             or self._config.intelligence.default_model
             or self._config.intelligence.fallback_model
         )
@@ -466,9 +482,12 @@ class Jarvis:
         """Resolve model using config fallback chain."""
         from openjarvis.core.model_preference import get_selected_model
 
-        selected_model = get_selected_model()
+        selected_model = self._model_override or get_selected_model()
         if selected_model:
             return selected_model
+        groq_model = _default_groq_model_if_available()
+        if groq_model:
+            return groq_model
         if self._config.intelligence.default_model:
             return self._config.intelligence.default_model
         # Try first available from engine

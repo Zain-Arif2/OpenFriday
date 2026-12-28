@@ -124,6 +124,59 @@ def _model_answer_is_grounded(content: str, data: dict[str, Any]) -> bool:
     return content.strip() == _deterministic_standup(data)
 
 
+def _standup_data(task_report: str, repo_report: str) -> dict[str, Any]:
+    data = _parse_data(task_report, repo_report, date.today())
+    stale_repositories = [repo for repo in data["repositories"] if repo["stale"]]
+    data["repositories"] = (stale_repositories or data["repositories"])[:3]
+    return data
+
+
+def _append_news(content: str) -> str:
+    feed_url = os.environ.get("FRIDAY_NEWS_RSS_URL", "").strip() or _DEFAULT_NEWS_FEED
+    try:
+        from openjarvis.connectors.news_rss import NewsRSSConnector
+
+        host = (urlparse(feed_url).hostname or "").lower()
+        source = "BBC News" if host.endswith("bbci.co.uk") else ""
+        headlines = NewsRSSConnector().fetch_headlines(
+            feed_url, source=source, limit=3, timeout=5.0
+        )
+    except (OSError, ValueError, SyntaxError, httpx.HTTPError) as exc:
+        logger.warning("dev_standup news feed unavailable (%s)", type(exc).__name__)
+        return f"{content}\nIT News: unavailable."
+
+    if not headlines:
+        return f"{content}\nIT News: unavailable."
+    news_lines = [
+        f"- {item['title']} | {item['source']} | {item['published_at']}"
+        for item in headlines
+    ]
+    return f"{content}\nIT News:\n" + "\n".join(news_lines)
+
+
+def deterministic_standup_from_tools() -> str:
+    """Render task, repository, and RSS data without initializing a model."""
+    from openjarvis.tools.github_repos import GitHubReposTool
+    from openjarvis.tools.task_tracker import TaskTrackerTool
+
+    reports = []
+    for name, tool_factory, arguments in (
+        ("task_tracker", TaskTrackerTool, {"action": "list"}),
+        ("github_repos", GitHubReposTool, {}),
+    ):
+        try:
+            result = tool_factory().execute(**arguments)
+            report = result.content
+            if not result.success:
+                report = f"{name} unavailable: {report}"
+        except Exception as exc:
+            logger.warning("dev_standup %s tool failed (%s)", name, type(exc).__name__)
+            report = f"{name} unavailable: tool error"
+        reports.append(report)
+    content = _deterministic_standup(_standup_data(reports[0], reports[1]))
+    return _append_news(content)
+
+
 @AgentRegistry.register("dev_standup")
 class DevStandupAgent(ToolUsingAgent):
     """Gather task and repository status, then create one concise briefing."""
@@ -169,13 +222,9 @@ class DevStandupAgent(ToolUsingAgent):
             results.append(result)
 
         result_map = {item.tool_name: item.content for item in results}
-        data = _parse_data(
-            result_map.get("task_tracker", ""),
-            result_map.get("github_repos", ""),
-            date.today(),
+        data = _standup_data(
+            result_map.get("task_tracker", ""), result_map.get("github_repos", "")
         )
-        stale_repositories = [repo for repo in data["repositories"] if repo["stale"]]
-        data["repositories"] = (stale_repositories or data["repositories"])[:3]
         data_block = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         system_prompt = (
             "You are Friday, the assistant of OpenFriday. Write a plain-text "
@@ -207,7 +256,7 @@ class DevStandupAgent(ToolUsingAgent):
                 if not _model_answer_is_grounded(content, data):
                     output_path = "deterministic_ungrounded_model_answer"
                     content = _deterministic_standup(data)
-            except (OSError, ValueError, SyntaxError, httpx.HTTPError) as exc:
+            except Exception as exc:
                 logger.warning(
                     "dev_standup model call failed (%s); using deterministic DATA",
                     type(exc).__name__,
@@ -220,32 +269,7 @@ class DevStandupAgent(ToolUsingAgent):
         words = content.split()
         if len(words) > 120:
             content = " ".join(words[:120])
-        feed_url = os.environ.get("FRIDAY_NEWS_RSS_URL", "").strip()
-        if not feed_url:
-            feed_url = _DEFAULT_NEWS_FEED
-        try:
-            from openjarvis.connectors.news_rss import NewsRSSConnector
-
-            host = (urlparse(feed_url).hostname or "").lower()
-            source = "BBC News" if host.endswith("bbci.co.uk") else ""
-            headlines = NewsRSSConnector().fetch_headlines(
-                feed_url, source=source, limit=3, timeout=5.0
-            )
-        except (OSError, ValueError, SyntaxError, httpx.HTTPError) as exc:
-            logger.warning(
-                "dev_standup news feed unavailable (%s)",
-                type(exc).__name__,
-            )
-            content = f"{content}\nIT News: unavailable."
-        else:
-            if headlines:
-                news_lines = [
-                    f"- {item['title']} | {item['source']} | {item['published_at']}"
-                    for item in headlines
-                ]
-                content = f"{content}\nIT News:\n" + "\n".join(news_lines)
-            else:
-                content = f"{content}\nIT News: unavailable."
+        content = _append_news(content)
         logger.info(
             "dev_standup output_path=%s approximate_prompt_tokens=%d",
             output_path,
@@ -257,6 +281,7 @@ class DevStandupAgent(ToolUsingAgent):
 
 __all__ = [
     "DevStandupAgent",
+    "deterministic_standup_from_tools",
     "_deterministic_standup",
     "_model_answer_is_grounded",
     "_parse_data",

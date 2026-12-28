@@ -64,6 +64,7 @@ def test_sdk_uses_saved_model_and_cloud_router_engine() -> None:
             "openjarvis.engine.cloud_router.CloudRouterEngine",
             return_value=fake_engine,
         ) as engine_factory,
+        patch("openjarvis.sdk.get_engine") as local_engine_factory,
         patch("openjarvis.security.setup_security", return_value=security),
     ):
         assistant = Jarvis(config=JarvisConfig())
@@ -72,4 +73,75 @@ def test_sdk_uses_saved_model_and_cloud_router_engine() -> None:
 
     assert assistant._resolved_engine_key == "cloud_router"
     engine_factory.assert_called_once_with()
+    local_engine_factory.assert_not_called()
+    assistant.close()
+
+
+def test_sdk_prefers_groq_when_no_model_is_saved_and_key_is_available() -> None:
+    fake_engine = SimpleNamespace(
+        health=lambda: True,
+        list_models=lambda: [],
+        generate=lambda *args, **kwargs: {"content": "ok", "usage": {}},
+        close=lambda: None,
+    )
+    security = SimpleNamespace(
+        engine=fake_engine,
+        audit_logger=None,
+        capability_policy=None,
+        rate_limiter=None,
+    )
+
+    with (
+        patch("openjarvis.core.model_preference.get_selected_model", return_value=""),
+        patch(
+            "openjarvis.server.cloud_router.cloud_key_status",
+            return_value={"GROQ_API_KEY": True},
+        ),
+        patch(
+            "openjarvis.engine.cloud_router.CloudRouterEngine",
+            return_value=fake_engine,
+        ) as engine_factory,
+        patch("openjarvis.sdk.get_engine") as local_engine_factory,
+        patch("openjarvis.security.setup_security", return_value=security),
+    ):
+        assistant = Jarvis(config=JarvisConfig())
+        assistant._ensure_engine()
+        assert assistant._resolve_model("standup") == "groq/llama-3.3-70b-versatile"
+
+    assert assistant._resolved_engine_key == "cloud_router"
+    engine_factory.assert_called_once_with()
+    local_engine_factory.assert_not_called()
+    assistant.close()
+
+
+def test_sdk_passed_groq_model_never_checks_local_engine() -> None:
+    fake_engine = SimpleNamespace(
+        health=lambda: True,
+        list_models=lambda: [],
+        generate=lambda *args, **kwargs: {"content": "ok", "usage": {}},
+        close=lambda: None,
+    )
+    security = SimpleNamespace(
+        engine=fake_engine,
+        audit_logger=None,
+        capability_policy=None,
+        rate_limiter=None,
+    )
+
+    with (
+        patch("openjarvis.core.model_preference.get_selected_model", return_value=""),
+        patch(
+            "openjarvis.engine.cloud_router.CloudRouterEngine", return_value=fake_engine
+        ),
+        patch("openjarvis.sdk.get_engine") as local_engine_factory,
+        patch("openjarvis.security.setup_security", return_value=security),
+    ):
+        assistant = Jarvis(
+            config=JarvisConfig(),
+            model="groq/meta-llama/passed-model",
+        )
+        assistant._ensure_engine()
+        assert assistant._resolve_model("standup") == "groq/meta-llama/passed-model"
+
+    local_engine_factory.assert_not_called()
     assistant.close()

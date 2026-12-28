@@ -74,6 +74,9 @@ def test_friday_command_executes_open_chrome_folder_weather_and_compound(
     [
         "Give me my briefing.",
         "Give me today briefing",
+        "Give me today a briefing.",
+        "Can I get my briefing?",
+        "Give me My Briefing!",
         "today's briefing",
         "daily briefing",
         "morning briefing",
@@ -105,6 +108,50 @@ def test_friday_briefing_phrases_use_dev_standup_and_saved_model(
     instance.ask.assert_called_once_with(
         "standup", agent="dev_standup", tools=["task_tracker", "github_repos"]
     )
+
+
+def test_friday_definition_question_is_not_routed_to_standup(
+    client: TestClient,
+) -> None:
+    response = client.post(
+        "/v1/friday/command",
+        json={"text": "What is a briefing?"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"matched": False}
+
+
+def test_friday_standup_uses_deterministic_data_if_model_initialization_fails(
+    client: TestClient,
+) -> None:
+    deterministic_output = (
+        "Tasks: aabbccdd Review README\nRepositories: ActualRepo\nIT News: unavailable."
+    )
+    with (
+        patch(
+            "openjarvis.sdk.Jarvis",
+            side_effect=RuntimeError("Ollama returned 404: model was not found"),
+        ),
+        patch(
+            "openjarvis.core.model_preference.get_selected_model",
+            return_value="",
+        ),
+        patch(
+            "openjarvis.agents.dev_standup.deterministic_standup_from_tools",
+            return_value=deterministic_output,
+        ),
+    ):
+        response = client.post(
+            "/v1/friday/command",
+            json={"text": "Give me today a briefing."},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    assert response.json()["tool_name"] == "standup"
+    assert response.json()["content"] == deterministic_output
+    assert "Ollama returned 404" not in response.text
 
 
 def test_friday_add_task_and_extra_request_asks_before_saving(

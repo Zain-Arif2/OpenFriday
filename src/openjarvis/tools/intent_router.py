@@ -326,6 +326,19 @@ def _route_single(
     ):
         return IntentMatch(tool_name="standup", arguments={})
 
+    is_definition = re.fullmatch(
+        r"(?:what(?:'s|\s+is)|define|explain)\s+(?:(?:a|the)\s+)?"
+        r"(?:briefing|standup)",
+        phrase,
+        re.I,
+    )
+    if (
+        len(phrase.split()) <= 12
+        and re.search(r"\b(?:briefing|standup)\b", phrase, re.I)
+        and not is_definition
+    ):
+        return IntentMatch(tool_name="standup", arguments={})
+
     # Window list & screen look queries (Level 1 read-only).
     if re.fullmatch(
         r"(?:which\s+windows\s+are\s+open|list\s+open\s+windows|show\s+open\s+windows|open\s+windows)",

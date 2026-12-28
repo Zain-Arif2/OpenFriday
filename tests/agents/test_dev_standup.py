@@ -189,6 +189,53 @@ def test_dev_standup_rejects_unprovided_weekday_news_and_calendar() -> None:
     )
 
 
+def test_dev_standup_falls_back_on_ollama_runtime_404(caplog) -> None:
+    agent, engine = _agent(
+        _tool("task_tracker", "aabbccdd: Review README (due 2027-01-15)"),
+        _tool(
+            "github_repos",
+            "ActualRepo: 45d since push, 2 stars, 1 open issues [STALE], "
+            "pushed_at=2026-11-07",
+        ),
+    )
+    engine.generate.side_effect = RuntimeError(
+        "Ollama returned 404: model was not found"
+    )
+
+    result = agent.run("standup")
+
+    assert "aabbccdd Review README" in result.content
+    assert "ActualRepo" in result.content
+    assert "IT News: unavailable." in result.content
+    assert "Ollama returned 404" not in result.content
+    assert "using deterministic DATA" in caplog.text
+
+
+def test_deterministic_standup_collects_data_without_model() -> None:
+    from unittest.mock import patch
+
+    from openjarvis.agents.dev_standup import deterministic_standup_from_tools
+
+    with (
+        patch("openjarvis.tools.task_tracker.TaskTrackerTool") as task_tool,
+        patch("openjarvis.tools.github_repos.GitHubReposTool") as repos_tool,
+    ):
+        task_tool.return_value.execute.return_value = ToolResult(
+            "task_tracker", "aabbccdd: Review README (due 2027-01-15)"
+        )
+        repos_tool.return_value.execute.return_value = ToolResult(
+            "github_repos",
+            "ActualRepo: 45d since push, 2 stars, 1 open issues [STALE], "
+            "pushed_at=2026-11-07",
+        )
+
+        result = deterministic_standup_from_tools()
+
+    assert "aabbccdd Review README" in result
+    assert "ActualRepo" in result
+    assert "IT News: unavailable." in result
+
+
 def test_parse_data_computes_days_and_template_uses_only_source_entities() -> None:
     data = _parse_data(
         "aabbccdd: Review README (due 2027-01-15)",

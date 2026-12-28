@@ -69,6 +69,9 @@ def test_route_intent_matches_english_and_roman_urdu(
     [
         "Give me my briefing.",
         "Give me today briefing",
+        "Give me today a briefing.",
+        "Can I get my briefing?",
+        "Give me My Briefing!",
         "today's briefing",
         "daily briefing",
         "morning briefing",
@@ -90,6 +93,10 @@ def test_task_add_with_conjunction_is_not_split_into_a_different_intent() -> Non
         "title": "record a demo video",
     }
     assert intents[0].requires_approval is True
+
+
+def test_definition_of_briefing_does_not_run_standup() -> None:
+    assert route_intent("What is a briefing?") is None
 
 
 def test_route_intent_resolves_configured_folder_aliases() -> None:

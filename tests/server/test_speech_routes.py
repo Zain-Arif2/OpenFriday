@@ -180,7 +180,7 @@ def test_transcribe_endpoint_surfaces_backend_error(client, mock_speech_backend)
 def test_groq_failure_fallback_hides_local_decoder_path_and_logs_metadata(
     client, mock_speech_backend, monkeypatch, caplog
 ):
-    caplog.set_level("INFO")
+    caplog.set_level("INFO", logger="openjarvis.server.api_routes")
     monkeypatch.setenv("GROQ_API_KEY", "mock-only-secret")
     mock_speech_backend.backend_id = "faster-whisper"
     temp_path = r"C:\Users\private\AppData\Local\Temp\recording.webm"
@@ -257,7 +257,7 @@ def test_friday_voice_chat_returns_discovered_groq_model(monkeypatch):
     with patch(
         "openjarvis.speech.groq.groq_chat_completion",
         return_value=("A concise answer.", "meta-llama/verified-model"),
-    ):
+    ) as chat:
         response = TestClient(app).post("/v1/speech/chat", json={"text": "Hi there"})
 
     assert response.status_code == 200
@@ -266,6 +266,9 @@ def test_friday_voice_chat_returns_discovered_groq_model(monkeypatch):
         "model": "groq/meta-llama/verified-model",
         "fallback_notice": None,
     }
+    prompt = chat.call_args.kwargs["system_prompt"]
+    assert "Never invent or guess current news" in prompt
+    assert "successful tool data is present" in prompt
 
 
 def test_friday_voice_chat_uses_local_engine_fallback(monkeypatch):
@@ -353,12 +356,13 @@ def test_friday_voice_chat_uses_selected_non_groq_model():
 
     app = FastAPI()
     app.include_router(speech_router)
-    app.state.engine = SimpleNamespace(
-        generate=lambda messages, **kwargs: {
+    generate = MagicMock(
+        side_effect=lambda messages, **kwargs: {
             "content": "Selected response.",
             "model": kwargs["model"],
         }
     )
+    app.state.engine = SimpleNamespace(generate=generate)
     app.state.model = "ollama/default"
     with patch("openjarvis.speech.groq.groq_chat_completion") as chat:
         response = TestClient(app).post(
@@ -371,6 +375,7 @@ def test_friday_voice_chat_uses_selected_non_groq_model():
     assert response.json()["fallback_notice"] is None
     chat.assert_not_called()
     assert response.json()["reply"] == "Selected response."
+    assert "Never invent or guess current news" in generate.call_args.args[0][0].text
 
 
 def test_health_no_backend(monkeypatch):

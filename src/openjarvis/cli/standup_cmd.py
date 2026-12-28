@@ -85,9 +85,23 @@ def standup(
                     console.print(
                         "[dim]Prompt tokens: not reported by the engine[/dim]"
                     )
-    except Exception as exc:
-        console.print(f"[red]Standup failed: {exc}[/red]")
-        raise click.ClickException("Could not generate the standup") from exc
+    except Exception:
+        console.print(
+            "[yellow]Model unavailable; showing deterministic task, repository, "
+            "and news data.[/yellow]"
+        )
+        try:
+            from openjarvis.agents.dev_standup import deterministic_standup_from_tools
+
+            briefing = deterministic_standup_from_tools()
+        except Exception:
+            console.print(
+                "[yellow]Deterministic data collection failed; showing "
+                "unavailable status.[/yellow]"
+            )
+            briefing = (
+                "Tasks: unavailable.\nRepositories: unavailable.\nIT News: unavailable."
+            )
 
     console.print(briefing, markup=False)
     if verbose:

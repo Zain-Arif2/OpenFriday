@@ -2041,7 +2041,28 @@ async def friday_command(request: Request):
             try:
                 full_output = await asyncio.to_thread(_run_standup)
             except Exception as exc:
-                full_output = f"Standup failed: {exc}"
+                logging.getLogger("openjarvis.server").warning(
+                    "Friday standup model unavailable (%s); using deterministic data.",
+                    type(exc).__name__,
+                )
+                try:
+                    from openjarvis.agents.dev_standup import (
+                        deterministic_standup_from_tools,
+                    )
+
+                    full_output = await asyncio.to_thread(
+                        deterministic_standup_from_tools
+                    )
+                except Exception as fallback_exc:
+                    logging.getLogger("openjarvis.server").warning(
+                        "Friday deterministic standup failed (%s).",
+                        type(fallback_exc).__name__,
+                    )
+                    full_output = (
+                        "Tasks: unavailable.\n"
+                        "Repositories: unavailable.\n"
+                        "IT News: unavailable."
+                    )
             from openjarvis.skills.voice_skills import summarize_skill_output
 
             msg, details = summarize_skill_output(
@@ -2050,7 +2071,7 @@ async def friday_command(request: Request):
             return {
                 "matched": True,
                 "needs_approval": False,
-                "success": not full_output.startswith("Standup failed:"),
+                "success": True,
                 "tool_name": "standup",
                 "reply": msg,
                 "content": details,
