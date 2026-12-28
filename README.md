@@ -81,6 +81,7 @@ Set these environment variables when needed:
 | `FRIDAY_DESKTOP_LEVEL` | Desktop capability level. Level 0 disables desktop opening; the preset uses level 1. |
 | `FRIDAY_ALLOW_ACTIONS` | Must be enabled before Friday can create a new folder; approval is still required. |
 | `FRIDAY_ASK_BEFORE_RISKY` | Risky actions always require approval; this requirement cannot be disabled. |
+| `FRIDAY_NEWS_RSS_URL` | Optional RSS/Atom feed for the top three verified IT headlines in the daily briefing; defaults to the BBC Technology feed and times out after five seconds. |
 
 The task list is stored in `tasks.json` under the configured OpenFriday data directory. GitHub requests use the GitHub API and need internet access.
 

@@ -69,7 +69,20 @@ def test_friday_command_executes_open_chrome_folder_weather_and_compound(
     assert wb_mock.call_count == 2
 
 
-def test_friday_standup_uses_saved_model(client: TestClient) -> None:
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Give me my briefing.",
+        "Give me today briefing",
+        "today's briefing",
+        "daily briefing",
+        "morning briefing",
+        "aaj ki briefing do",
+    ],
+)
+def test_friday_briefing_phrases_use_dev_standup_and_saved_model(
+    client: TestClient, phrase: str
+) -> None:
     with (
         patch("openjarvis.sdk.Jarvis") as assistant,
         patch(
@@ -83,7 +96,7 @@ def test_friday_standup_uses_saved_model(client: TestClient) -> None:
         )
         response = client.post(
             "/v1/friday/command",
-            json={"text": "Give me my standup"},
+            json={"text": phrase},
         )
 
     assert response.status_code == 200
@@ -92,3 +105,24 @@ def test_friday_standup_uses_saved_model(client: TestClient) -> None:
     instance.ask.assert_called_once_with(
         "standup", agent="dev_standup", tools=["task_tracker", "github_repos"]
     )
+
+
+def test_friday_add_task_and_extra_request_asks_before_saving(
+    client: TestClient,
+) -> None:
+    with patch("openjarvis.tools.task_tracker.TaskTrackerTool.execute") as execute:
+        response = client.post(
+            "/v1/friday/command",
+            json={"text": "Add a task and record a demo video"},
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["matched"] is True
+    assert data["needs_approval"] is True
+    assert data["tool_name"] == "task_tracker"
+    assert data["arguments"] == {
+        "action": "add",
+        "title": "record a demo video",
+    }
+    assert execute.call_count == 0

@@ -215,6 +215,15 @@ def summarize_skill_output(
     flat = re.sub(r"\s+", " ", raw)
     parts = re.split(r"(?<=[.!?।])\s+", flat)
     short = " ".join(parts[:2]).strip()
+    if skill_name == "dev_standup":
+        news_titles = []
+        for line in raw.splitlines():
+            if line.startswith("- ") and " | " in line:
+                title = line[2:].split(" | ", 1)[0].strip()
+                if title:
+                    news_titles.append(title[:100])
+        if news_titles:
+            short = f"{short} IT news: " + "; ".join(news_titles[:3])
     if len(short) > 180:
         short = short[:177].rsplit(" ", 1)[0] + "..."
     if len(parts) > 2 or len(raw) > 180:

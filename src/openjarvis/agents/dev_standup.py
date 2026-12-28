@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from datetime import date, timedelta
 from typing import Any, Optional
+from urllib.parse import urlparse
+
+import httpx
 
 from openjarvis.agents._stubs import AgentContext, AgentResult, ToolUsingAgent
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
 
 logger = logging.getLogger(__name__)
+_DEFAULT_NEWS_FEED = "https://feeds.bbci.co.uk/news/technology/rss.xml"
 _TASK_LINE = re.compile(
     r"^(?P<id>[a-fA-F0-9]{8}): (?P<title>.*?)"
     r"(?: \(due (?P<due>\d{4}-\d{2}-\d{2})\))?"
@@ -202,7 +207,7 @@ class DevStandupAgent(ToolUsingAgent):
                 if not _model_answer_is_grounded(content, data):
                     output_path = "deterministic_ungrounded_model_answer"
                     content = _deterministic_standup(data)
-            except Exception as exc:
+            except (OSError, ValueError, SyntaxError, httpx.HTTPError) as exc:
                 logger.warning(
                     "dev_standup model call failed (%s); using deterministic DATA",
                     type(exc).__name__,
@@ -215,6 +220,32 @@ class DevStandupAgent(ToolUsingAgent):
         words = content.split()
         if len(words) > 120:
             content = " ".join(words[:120])
+        feed_url = os.environ.get("FRIDAY_NEWS_RSS_URL", "").strip()
+        if not feed_url:
+            feed_url = _DEFAULT_NEWS_FEED
+        try:
+            from openjarvis.connectors.news_rss import NewsRSSConnector
+
+            host = (urlparse(feed_url).hostname or "").lower()
+            source = "BBC News" if host.endswith("bbci.co.uk") else ""
+            headlines = NewsRSSConnector().fetch_headlines(
+                feed_url, source=source, limit=3, timeout=5.0
+            )
+        except (OSError, ValueError, SyntaxError, httpx.HTTPError) as exc:
+            logger.warning(
+                "dev_standup news feed unavailable (%s)",
+                type(exc).__name__,
+            )
+            content = f"{content}\nIT News: unavailable."
+        else:
+            if headlines:
+                news_lines = [
+                    f"- {item['title']} | {item['source']} | {item['published_at']}"
+                    for item in headlines
+                ]
+                content = f"{content}\nIT News:\n" + "\n".join(news_lines)
+            else:
+                content = f"{content}\nIT News: unavailable."
         logger.info(
             "dev_standup output_path=%s approximate_prompt_tokens=%d",
             output_path,

@@ -10,10 +10,12 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import json
+import re
 import socket
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
@@ -161,12 +163,19 @@ class _PinnedHTTPSConnection(_PinnedConnectionMixin, http.client.HTTPSConnection
     pass
 
 
-def _request_feed(url: str, target: _FeedTarget) -> httpx.Response:
+def _request_feed(
+    url: str, target: _FeedTarget, *, timeout: float = 30.0
+) -> httpx.Response:
     """GET *url* using only the already-validated addresses in *target*."""
     request = httpx.Request("GET", url)
     last_error: Exception | None = None
+    deadline = time.monotonic() + timeout
 
     for address in target.addresses:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            last_error = TimeoutError("RSS feed request timed out")
+            break
         connection_cls = (
             _PinnedHTTPSConnection
             if target.scheme == "https"
@@ -176,7 +185,7 @@ def _request_feed(url: str, target: _FeedTarget) -> httpx.Response:
             target.hostname,
             target.port,
             pinned_ip=address,
-            timeout=30.0,
+            timeout=remaining,
         )
         try:
             connection.request(
@@ -193,13 +202,28 @@ def _request_feed(url: str, target: _FeedTarget) -> httpx.Response:
                 },
             )
             raw_response = connection.getresponse()
-            body = raw_response.read(_MAX_FEED_BYTES + 1)
-            if len(body) > _MAX_FEED_BYTES:
-                raise ValueError(f"RSS feed exceeded {_MAX_FEED_BYTES} response bytes")
+            body = bytearray()
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("RSS feed request timed out")
+                sock = getattr(connection, "sock", None)
+                if sock is not None:
+                    sock.settimeout(remaining)
+                chunk = raw_response.read(
+                    min(64 * 1024, _MAX_FEED_BYTES + 1 - len(body))
+                )
+                if not chunk:
+                    break
+                body.extend(chunk)
+                if len(body) > _MAX_FEED_BYTES:
+                    raise ValueError(
+                        f"RSS feed exceeded {_MAX_FEED_BYTES} response bytes"
+                    )
             return httpx.Response(
                 raw_response.status,
                 headers=raw_response.getheaders(),
-                content=body,
+                content=bytes(body),
                 request=request,
             )
         except (OSError, http.client.HTTPException) as exc:
@@ -213,12 +237,21 @@ def _request_feed(url: str, target: _FeedTarget) -> httpx.Response:
     ) from last_error
 
 
-def _fetch_feed(url: str) -> str:
+def _fetch_feed(url: str, *, timeout: float = 30.0) -> str:
     """Download feed XML while validating every redirect target."""
+    if timeout <= 0:
+        raise ValueError("RSS feed timeout must be positive")
+    deadline = time.monotonic() + timeout
     current_url = url
     for _ in range(_MAX_REDIRECTS + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("RSS feed request timed out")
         target = _validate_feed_url(current_url)
-        resp = _request_feed(current_url, target)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("RSS feed request timed out")
+        resp = _request_feed(current_url, target, timeout=remaining)
         if resp.status_code not in {301, 302, 303, 307, 308}:
             resp.raise_for_status()
             return resp.text
@@ -297,6 +330,48 @@ class NewsRSSConnector(BaseConnector):
     def __init__(self, *, config_path: str = _DEFAULT_CONFIG_PATH) -> None:
         self._config_path = Path(config_path)
         self._status = SyncStatus()
+
+    def fetch_headlines(
+        self,
+        url: str,
+        *,
+        source: str = "",
+        limit: int = 3,
+        timeout: float = 5.0,
+    ) -> List[Dict[str, str]]:
+        """Fetch a small, timed set of headlines from one validated RSS feed."""
+        if limit < 1:
+            raise ValueError("Headline limit must be positive")
+        feed_url = url.strip()
+        if not feed_url:
+            raise ValueError("RSS feed URL must not be empty")
+        xml_text = _fetch_feed(feed_url, timeout=timeout)
+        hostname = urlparse(feed_url).hostname or "RSS"
+        feed_source = source.strip() or hostname
+        headlines = []
+        for item in _parse_rss_items(xml_text, max_items=limit):
+            title = re.sub(r"[\x00-\x1f\x7f]+", " ", item["title"])
+            title = " ".join(title.split())
+            if not title:
+                continue
+            title = title[:240]
+            published = _parse_pub_date(item["pubDate"])
+            if published is None:
+                published_at = "time unavailable"
+            elif published.tzinfo is None:
+                published_at = published.strftime("%Y-%m-%d %H:%M (feed time)")
+            else:
+                published_at = published.astimezone(timezone.utc).strftime(
+                    "%Y-%m-%d %H:%M UTC"
+                )
+            headlines.append(
+                {
+                    "title": title,
+                    "source": feed_source,
+                    "published_at": published_at,
+                }
+            )
+        return headlines
 
     def _load_config(self) -> List[Dict[str, str]]:
         """Load feed list from disk."""

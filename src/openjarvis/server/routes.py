@@ -1890,7 +1890,18 @@ async def friday_command(request: Request):
             "level": level,
         }
 
-    skill_match = match_voice_skill(text, all_skills)
+    intents = route_intents(text, folder_aliases=folder_aliases, city=city)
+    priority_intent = bool(
+        intents
+        and (
+            intents[0].tool_name == "standup"
+            or (
+                intents[0].tool_name == "task_tracker"
+                and intents[0].arguments.get("action") == "add"
+            )
+        )
+    )
+    skill_match = None if priority_intent else match_voice_skill(text, all_skills)
 
     async def _execute_skill(skill_name: str) -> dict[str, Any]:
         from openjarvis.skills.runtime import run_discovered_skill
@@ -1929,7 +1940,7 @@ async def friday_command(request: Request):
             "level": level,
         }
 
-    if skill_match.status == "ambiguous":
+    if skill_match is not None and skill_match.status == "ambiguous":
         opts = " or ".join(c.name for c in skill_match.candidates[:3])
         msg = f"Which skill did you mean, {honorific}: {opts}?"
         return {
@@ -1942,11 +1953,14 @@ async def friday_command(request: Request):
             "action_log": "skill_match -> ambiguous",
             "level": level,
         }
-    if skill_match.status == "matched" and skill_match.skill is not None:
+    if (
+        skill_match is not None
+        and skill_match.status == "matched"
+        and skill_match.skill is not None
+    ):
         s_name = skill_match.skill.name
         return await _execute_skill(s_name)
 
-    intents = route_intents(text, folder_aliases=folder_aliases, city=city)
     if not intents:
         return {"matched": False}
 
@@ -2012,11 +2026,12 @@ async def friday_command(request: Request):
         elif intent.tool_name == "standup":
 
             def _run_standup() -> str:
-                from openjarvis.sdk import Jarvis
                 from openjarvis.core.model_preference import get_selected_model
+                from openjarvis.sdk import Jarvis
 
                 selected_model = get_selected_model() or None
-                with Jarvis(model=selected_model) as assistant:
+                jarvis = Jarvis(model=selected_model) if selected_model else Jarvis()
+                with jarvis as assistant:
                     return assistant.ask(
                         "standup",
                         agent="dev_standup",

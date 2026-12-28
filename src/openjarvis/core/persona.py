@@ -364,9 +364,23 @@ def enforce_capability_honesty(
 
 def spoken_standup_line(briefing: str, *, honorific: str = "sir") -> str:
     """Wrap a grounded standup briefing with a concise persona lead-in."""
-    cleaned = strip_markdown_for_speech(briefing, honorific=honorific)
+    lines = briefing.splitlines()
+    news_titles = [
+        line[2:].split(" | ", 1)[0].strip()
+        for line in lines
+        if line.startswith("- ") and " | " in line
+    ][:3]
+    without_news = "\n".join(
+        line
+        for line in lines
+        if not line.startswith("- ") and not line.startswith("IT News:")
+    )
+    cleaned = strip_markdown_for_speech(without_news, honorific=honorific)
     if not cleaned:
-        return ""
+        if not news_titles:
+            return ""
+    if news_titles:
+        cleaned = f"{cleaned} IT news: {'; '.join(news_titles)}"
     return f"Here is your standup, {honorific}. {cleaned}"
 
 

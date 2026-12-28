@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from openjarvis.tools.intent_router import format_tool_outcome, route_intent
+from openjarvis.tools.intent_router import (
+    format_tool_outcome,
+    route_intent,
+    route_intents,
+)
 
 
 @pytest.mark.parametrize(
@@ -34,6 +38,16 @@ from openjarvis.tools.intent_router import format_tool_outcome, route_intent
             "task_tracker",
             {"action": "add", "title": "Write tests"},
         ),
+        (
+            "Add a task and record a demo video",
+            "task_tracker",
+            {"action": "add", "title": "record a demo video"},
+        ),
+        (
+            "Add task to record a demo video",
+            "task_tracker",
+            {"action": "add", "title": "record a demo video"},
+        ),
     ],
 )
 def test_route_intent_matches_english_and_roman_urdu(
@@ -43,7 +57,39 @@ def test_route_intent_matches_english_and_roman_urdu(
     assert match is not None
     assert match.tool_name == expected_tool
     assert match.arguments == expected_args
-    assert match.requires_approval is False
+    if expected_tool == "task_tracker" and expected_args.get("action") == "add":
+        assert match.requires_approval is True
+        assert "Add task" in match.approval_prompt
+    else:
+        assert match.requires_approval is False
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Give me my briefing.",
+        "Give me today briefing",
+        "today's briefing",
+        "daily briefing",
+        "morning briefing",
+        "aaj ki briefing do",
+    ],
+)
+def test_briefing_phrases_route_to_dev_standup(phrase: str) -> None:
+    match = route_intent(phrase)
+    assert match is not None
+    assert match.tool_name == "standup"
+
+
+def test_task_add_with_conjunction_is_not_split_into_a_different_intent() -> None:
+    intents = route_intents("Add a task and record a demo video")
+    assert len(intents) == 1
+    assert intents[0].tool_name == "task_tracker"
+    assert intents[0].arguments == {
+        "action": "add",
+        "title": "record a demo video",
+    }
+    assert intents[0].requires_approval is True
 
 
 def test_route_intent_resolves_configured_folder_aliases() -> None:

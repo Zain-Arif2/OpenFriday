@@ -7,6 +7,8 @@ from datetime import date, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
 from openjarvis.agents._stubs import AgentResult
 from openjarvis.agents.dev_standup import (
     DevStandupAgent,
@@ -17,6 +19,13 @@ from openjarvis.agents.dev_standup import (
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+
+
+@pytest.fixture(autouse=True)
+def _avoid_live_news_feed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openjarvis.connectors.news_rss import NewsRSSConnector
+
+    monkeypatch.setattr(NewsRSSConnector, "fetch_headlines", lambda *a, **k: [])
 
 
 class _StubTool(BaseTool):
@@ -175,7 +184,8 @@ def test_dev_standup_rejects_unprovided_weekday_news_and_calendar() -> None:
 
     assert result.content == (
         f"Tasks: aabbccdd Ship release - due {due} (2 days from today)\n"
-        f"Repositories: ActualRepo - last pushed {pushed}, stale, 1 open issues"
+        f"Repositories: ActualRepo - last pushed {pushed}, stale, 1 open issues\n"
+        "IT News: unavailable."
     )
 
 
@@ -238,6 +248,85 @@ def test_failed_github_still_reports_tasks_and_failure_plainly() -> None:
     assert "HTTP 403" in result.content
 
 
+def test_dev_standup_appends_feed_headlines_after_tasks_and_repos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openjarvis.connectors.news_rss import NewsRSSConnector
+
+    fetch_headlines = MagicMock(
+        return_value=[
+            {
+                "title": "A verified technology headline",
+                "source": "BBC News",
+                "published_at": "2026-04-01 10:00 UTC",
+            }
+        ]
+    )
+    monkeypatch.setattr(NewsRSSConnector, "fetch_headlines", fetch_headlines)
+    monkeypatch.setenv("FRIDAY_NEWS_RSS_URL", "https://example.com/feed.xml")
+    agent, engine = _agent(
+        _tool("task_tracker", "No open tasks."),
+        _tool("github_repos", "No GitHub username configured."),
+    )
+
+    result = agent.run("standup")
+
+    assert result.content.endswith(
+        "IT News:\n- A verified technology headline | BBC News | 2026-04-01 10:00 UTC"
+    )
+    fetch_headlines.assert_called_once_with(
+        "https://example.com/feed.xml", source="", limit=3, timeout=5.0
+    )
+    prompt = "\n".join(message.text for message in engine.generate.call_args.args[0])
+    assert "A verified technology headline" not in prompt
+
+
+def test_dev_standup_uses_default_bbc_feed_with_five_second_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openjarvis.connectors.news_rss import NewsRSSConnector
+
+    fetch_headlines = MagicMock(return_value=[])
+    monkeypatch.setattr(NewsRSSConnector, "fetch_headlines", fetch_headlines)
+    monkeypatch.delenv("FRIDAY_NEWS_RSS_URL", raising=False)
+    agent, _engine = _agent(
+        _tool("task_tracker", "No open tasks."),
+        _tool("github_repos", "No GitHub username configured."),
+    )
+
+    agent.run("standup")
+
+    fetch_headlines.assert_called_once_with(
+        "https://feeds.bbci.co.uk/news/technology/rss.xml",
+        source="BBC News",
+        limit=3,
+        timeout=5.0,
+    )
+
+
+def test_dev_standup_reports_news_unavailable_without_dropping_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openjarvis.connectors.news_rss import NewsRSSConnector
+
+    monkeypatch.setattr(
+        NewsRSSConnector,
+        "fetch_headlines",
+        MagicMock(side_effect=TimeoutError("private failure detail")),
+    )
+    agent, _engine = _agent(
+        _tool("task_tracker", "No open tasks."),
+        _tool("github_repos", "No GitHub username configured."),
+    )
+
+    result = agent.run("standup")
+
+    assert result.content.startswith("Tasks: nothing to report.\n")
+    assert "Repositories: unavailable" in result.content
+    assert result.content.endswith("IT News: unavailable.")
+    assert "private failure detail" not in result.content
+
+
 def test_model_failure_logs_one_short_warning_and_uses_deterministic_data(
     caplog,
 ) -> None:
@@ -250,7 +339,9 @@ def test_model_failure_logs_one_short_warning_and_uses_deterministic_data(
     result = agent.run("standup")
 
     assert result.content == (
-        "Tasks: nothing to report.\nRepositories: nothing to report."
+        "Tasks: nothing to report.\n"
+        "Repositories: nothing to report.\n"
+        "IT News: unavailable."
     )
     warnings = [
         record

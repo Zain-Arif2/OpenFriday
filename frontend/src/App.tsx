@@ -102,7 +102,7 @@ export default function App() {
       .catch((error: unknown) => {
         useAppStore.getState().addLogEntry({
           timestamp: Date.now(),
-          level: 'warning',
+          level: 'warn',
           category: 'model',
           message: `Could not restore the saved model selection: ${
             error instanceof Error ? error.message : String(error)

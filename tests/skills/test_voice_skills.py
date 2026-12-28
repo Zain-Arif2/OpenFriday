@@ -148,6 +148,21 @@ def test_summarize_skill_output_keeps_speech_short() -> None:
     assert details == long_text.strip()
 
 
+def test_standup_speech_includes_brief_feed_headlines() -> None:
+    output = (
+        "Tasks: nothing to report.\n"
+        "Repositories: nothing to report.\n"
+        "IT News:\n"
+        "- Verified headline | BBC News | 2026-04-01 10:00 UTC"
+    )
+
+    spoken, details = summarize_skill_output("dev_standup", output)
+
+    assert "Verified headline" in spoken
+    assert "BBC News | 2026-04-01" not in spoken
+    assert details == output
+
+
 def test_shared_endpoints_skills_list_and_command_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

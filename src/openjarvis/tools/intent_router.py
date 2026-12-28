@@ -269,11 +269,14 @@ def _route_single(
     for pattern in _ADD_TASK_PATTERNS:
         match = pattern.fullmatch(phrase)
         if match:
-            title = match.group(1).strip().strip("\"'")
+            title = re.sub(r"^(?:and|to)\s+", "", match.group(1), flags=re.I)
+            title = title.strip().strip("\"'")
             if title:
                 return IntentMatch(
                     tool_name="task_tracker",
                     arguments={"action": "add", "title": title},
+                    requires_approval=True,
+                    approval_prompt=f"Add task '{title}'?",
                 )
 
     for pattern, action in _MEDIA_MAP:
@@ -310,7 +313,14 @@ def _route_single(
             tool_name="skill_run", arguments={"skill": "repo-health-check"}
         )
     if re.fullmatch(
-        r"(?:give\s+me\s+my\s+standup|my\s+standup|run\s+standup|standup|dev\s+standup)",
+        r"(?:"
+        r"give\s+me\s+(?:(?:my|today)\s+)?briefing|"
+        r"today'?s\s+briefing|todays\s+briefing|"
+        r"daily\s+briefing|morning\s+briefing|briefing|"
+        r"give\s+me\s+my\s+standup|my\s+standup|run\s+standup|standup|"
+        r"dev\s+standup|what(?:'s|s| is)\s+my\s+day|"
+        r"aaj\s+ki\s+briefing\s+do|aaj\s+ka\s+plan(?:\s+batao)?"
+        r")",
         phrase,
         re.I,
     ):
@@ -475,6 +485,19 @@ def route_intents(
     normalized = normalize_utterance(text)
     if not normalized:
         return []
+
+    whole_utterance_intent = _route_single(
+        normalized,
+        folder_aliases=folder_aliases,
+        city=city,
+        stt_aliases=stt_aliases,
+    )
+    if (
+        whole_utterance_intent is not None
+        and whole_utterance_intent.tool_name == "task_tracker"
+        and whole_utterance_intent.arguments.get("action") == "add"
+    ):
+        return [whole_utterance_intent]
 
     raw_parts = [p.strip() for p in _STEP_SPLIT_RE.split(normalized) if p.strip()]
     if not raw_parts:

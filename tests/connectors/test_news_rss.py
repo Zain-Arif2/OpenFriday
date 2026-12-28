@@ -171,6 +171,41 @@ def test_sync_filters_by_since(connector):
     assert docs[1].title == "Article Three"
 
 
+def test_fetch_headlines_returns_top_three_source_and_publish_time(connector):
+    with patch(
+        "openjarvis.connectors.news_rss._fetch_feed",
+        return_value=_SAMPLE_RSS,
+    ) as fetch:
+        headlines = connector.fetch_headlines(
+            "https://feeds.bbci.co.uk/news/technology/rss.xml",
+            source="BBC News",
+            limit=3,
+            timeout=5.0,
+        )
+
+    fetch.assert_called_once_with(
+        "https://feeds.bbci.co.uk/news/technology/rss.xml", timeout=5.0
+    )
+    assert len(headlines) == 3
+    assert headlines[0] == {
+        "title": "Article One",
+        "source": "BBC News",
+        "published_at": "2026-04-01 10:00 UTC",
+    }
+    assert headlines[2]["title"] == "Article Three"
+
+
+def test_fetch_headlines_propagates_timeout(connector):
+    with (
+        patch(
+            "openjarvis.connectors.news_rss._fetch_feed",
+            side_effect=TimeoutError("timed out"),
+        ),
+        pytest.raises(TimeoutError, match="timed out"),
+    ):
+        connector.fetch_headlines("https://feeds.bbci.co.uk/rss.xml")
+
+
 def test_disconnect(connector):
     connector.disconnect()
     assert connector.is_connected() is False
@@ -233,9 +268,11 @@ def test_fetch_feed_pins_the_verified_address_against_dns_rebinding():
 
     class _Response:
         status = 200
+        body = _SAMPLE_RSS.encode()
 
-        def read(self, _limit):
-            return _SAMPLE_RSS.encode()
+        def read(self, limit):
+            chunk, self.body = self.body[:limit], self.body[limit:]
+            return chunk
 
         def getheaders(self):
             return [("Content-Type", "application/rss+xml; charset=utf-8")]

@@ -125,3 +125,14 @@ def test_spoken_standup_line_wraps_briefing_with_persona_lead() -> None:
     assert line.startswith("Here is your standup, sir.")
     assert "Tasks: 1 open." in line
 
+
+def test_spoken_standup_line_reads_headline_titles_without_metadata() -> None:
+    line = spoken_standup_line(
+        "Tasks: nothing to report.\n"
+        "Repositories: nothing to report.\n"
+        "IT News:\n"
+        "- Verified headline | BBC News | 2026-04-01 10:00 UTC",
+        honorific="sir",
+    )
+    assert "Verified headline" in line
+    assert "BBC News | 2026-04-01" not in line
