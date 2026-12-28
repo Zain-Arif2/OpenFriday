@@ -83,6 +83,17 @@ def client_with_agent():
     return TestClient(app)
 
 
+def test_server_info_returns_configured_persona_name():
+    config = _test_config()
+    config.persona.user_name = "Ayesha"
+    app = create_app(_make_engine(), "test-model", config=config)
+
+    response = TestClient(app).get("/v1/info")
+
+    assert response.status_code == 200
+    assert response.json()["user_name"] == "Ayesha"
+
+
 # ---------------------------------------------------------------------------
 # Chat completions tests
 # ---------------------------------------------------------------------------

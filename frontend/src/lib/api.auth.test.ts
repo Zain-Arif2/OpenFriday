@@ -76,6 +76,29 @@ describe('Desktop transcription', () => {
   });
 });
 
+describe('Browser transcription errors', () => {
+  it('does not expose server decoder errors or temporary file paths', async () => {
+    const privatePath = 'C:\\Users\\private\\AppData\\Local\\Temp\\recording.webm';
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: `[Errno 541478725] End of file: ${privatePath}`,
+        }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const { transcribeAudio } = await freshApi();
+    const request = transcribeAudio(
+      new Blob([new Uint8Array([1, 2, 3])]),
+      'recording.webm',
+    );
+
+    await expect(request).rejects.toThrow('Speech transcription failed. Please try again.');
+    await expect(request).rejects.not.toThrow(privatePath);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Desktop model list', () => {
   it('falls back to the authenticated API when the native result is not a model list', async () => {
     const invoke = vi.fn().mockResolvedValue({ detail: 'Invalid API key' });

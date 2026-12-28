@@ -1073,12 +1073,25 @@ async def transcribe_speech(request: Request):
     # Detect format from filename
     filename = getattr(audio_file, "filename", "audio.wav")
     ext = filename.rsplit(".", 1)[-1] if "." in filename else "wav"
+    logger.info(
+        "Speech transcription upload received: upload_bytes=%d format=%s",
+        len(audio_bytes),
+        ext,
+    )
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Recording too short, try again")
 
     groq_key_available = bool(os.environ.get("GROQ_API_KEY", "").strip())
     fallback_notice = ""
     if groq_key_available:
         from openjarvis.speech.groq import GroqWhisperSTTBackend
 
+        logger.info(
+            "Speech transcription backend selected: "
+            "backend=groq upload_bytes=%d format=%s",
+            len(audio_bytes),
+            ext,
+        )
         groq_backend = GroqWhisperSTTBackend()
         try:
             result = await asyncio.to_thread(
@@ -1116,6 +1129,15 @@ async def transcribe_speech(request: Request):
             ),
         )
 
+    backend_id = getattr(backend, "backend_id", "unknown")
+    logger.info(
+        "Speech transcription backend selected: "
+        "backend=%s fallback=%s upload_bytes=%d format=%s",
+        backend_id,
+        bool(groq_key_available),
+        len(audio_bytes),
+        ext,
+    )
     try:
         result = await asyncio.to_thread(
             backend.transcribe,
@@ -1125,15 +1147,14 @@ async def transcribe_speech(request: Request):
             **extra,
         )
     except Exception as exc:
-        logger.exception("Speech transcription failed")
-        detail = (
-            str(exc)
-            if getattr(backend, "backend_id", "") == "openrouter"
-            else f"Speech transcription failed: {exc}"
+        logger.warning(
+            "Speech transcription failed: backend=%s error_type=%s",
+            backend_id,
+            type(exc).__name__,
         )
         raise HTTPException(
             status_code=500,
-            detail=detail,
+            detail="Speech transcription failed. Please try again.",
         ) from exc
 
     return {
@@ -1383,12 +1404,119 @@ def _tts_voice_and_speed(request: Request, backend) -> tuple[str, float]:
     return voice_id, speed
 
 
-@speech_router.post("/friday-synthesize")
-async def synthesize_friday_speech(body: SpeechSynthesizeRequest):
-    """Use only the configured female voice chain for Friday replies."""
-    import os
-    import sys
+async def _preferred_openfriday_tts_backend(request: Request):
+    """Resolve OpenRouter only when selected; otherwise use the female chain."""
+    config = getattr(request.app.state, "config", None)
+    if config is None:
+        if getattr(request.app.state, "tts_resolved", False):
+            return getattr(request.app.state, "tts_backend", None)
+        return None
 
+    from openjarvis.speech._tts_discovery import voice_preferences
+
+    preferred, _, _ = voice_preferences(config)
+    if preferred != "openrouter_tts":
+        return None
+
+    backend = await _resolve_tts_backend(request)
+    if getattr(backend, "backend_id", "") == "openrouter_tts":
+        return backend
+    return None
+
+
+def _female_tts_fallbacks(attempted: set[str]):
+    """Build the ElevenLabs then female Edge TTS fallback sequence."""
+    import os
+
+    candidates = []
+    api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+    if "elevenlabs" not in attempted and api_key and voice_id:
+        try:
+            from openjarvis.speech.elevenlabs_tts import ElevenLabsTTSBackend
+
+            backend = ElevenLabsTTSBackend(api_key=api_key, voice_id=voice_id)
+            candidates.append((backend, voice_id))
+        except Exception as exc:
+            logger.warning("ElevenLabs TTS unavailable (%s)", type(exc).__name__)
+
+    if "edge_tts" not in attempted:
+        try:
+            from openjarvis.speech.edge_tts_backend import EdgeTTSBackend
+
+            backend = EdgeTTSBackend(voice="en-US-AriaNeural")
+            if backend.health():
+                candidates.append((backend, "en-US-AriaNeural"))
+        except Exception as exc:
+            logger.warning("Female Edge TTS unavailable (%s)", type(exc).__name__)
+    return candidates
+
+
+async def _synthesize_tts_chain(
+    request: Request,
+    text: str,
+    *,
+    speed: float,
+    output_format: str,
+    requested_voice_id: str = "",
+):
+    backend = await _preferred_openfriday_tts_backend(request)
+    attempted: set[str] = set()
+    candidates = []
+    if backend is not None:
+        backend_id = getattr(backend, "backend_id", "")
+        attempted.add(backend_id)
+        voice_id, _ = _tts_voice_and_speed(request, backend)
+        if requested_voice_id and backend_id != "openrouter_tts":
+            voice_id = requested_voice_id
+        candidates.append((backend, voice_id))
+    candidates.extend(_female_tts_fallbacks(attempted))
+
+    failures: list[str] = []
+    for candidate, voice_id in candidates:
+        backend_id = getattr(candidate, "backend_id", "")
+        attempted.add(backend_id)
+        provider_name = {
+            "openrouter_tts": "OpenRouter TTS",
+            "elevenlabs": "ElevenLabs",
+            "edge_tts": "female Edge TTS",
+        }.get(backend_id, "TTS provider")
+        requested_format = (
+            "pcm"
+            if backend_id == "openrouter_tts" and output_format == "wav"
+            else output_format
+        )
+        try:
+            result = await asyncio.to_thread(
+                candidate.synthesize,
+                text,
+                voice_id=voice_id,
+                speed=speed,
+                output_format=requested_format,
+            )
+            notice = (
+                f"{'; '.join(failures)}; using {provider_name}." if failures else ""
+            )
+            return result, voice_id, notice
+        except Exception as exc:
+            logger.warning(
+                "%s failed (%s); trying the next female voice",
+                provider_name,
+                type(exc).__name__,
+            )
+            failures.append(f"{provider_name} failed")
+
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Server speech providers are unavailable; trying a female browser voice."
+        ),
+    )
+
+
+@speech_router.post("/friday-synthesize")
+async def synthesize_friday_speech(request: Request, body: SpeechSynthesizeRequest):
+    """Use only the configured female voice chain for Friday replies."""
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'text'")
@@ -1398,86 +1526,26 @@ async def synthesize_friday_speech(body: SpeechSynthesizeRequest):
             detail=f"Text exceeds {_MAX_TTS_CHARS} characters",
         )
 
-    fallback_notice = ""
-    result = None
-    elevenlabs_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
-    elevenlabs_voice = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
-    if elevenlabs_key and elevenlabs_voice:
-        try:
-            from openjarvis.speech.elevenlabs_tts import ElevenLabsTTSBackend
+    config = getattr(request.app.state, "config", None)
+    speed = body.speed or 1.0
+    if config is not None and body.speed is None:
+        from openjarvis.speech._tts_discovery import voice_preferences
 
-            backend = ElevenLabsTTSBackend(
-                api_key=elevenlabs_key,
-                voice_id=elevenlabs_voice,
-            )
-            result = await asyncio.to_thread(
-                backend.synthesize,
-                text,
-                voice_id=elevenlabs_voice,
-                speed=body.speed or 1.0,
-                output_format="mp3",
-            )
-        except Exception as exc:
-            reason = _safe_voice_error(exc)
-            logger.warning("ElevenLabs Friday TTS unavailable: %s", reason)
-            fallback_notice = f"ElevenLabs failed ({reason}); using female Edge TTS."
-    else:
-        fallback_notice = (
-            "ElevenLabs is not configured with a voice ID; using female Edge TTS."
-        )
-
-    if result is None:
-        try:
-            from openjarvis.speech.edge_tts_backend import EdgeTTSBackend
-
-            backend = EdgeTTSBackend(voice="en-US-AriaNeural")
-            if not backend.health():
-                raise RuntimeError("Edge TTS is not installed.")
-            result = await asyncio.to_thread(
-                backend.synthesize,
-                text,
-                voice_id="en-US-AriaNeural",
-                speed=body.speed or 1.0,
-                output_format="mp3",
-            )
-        except Exception as exc:
-            logger.warning("Edge Friday TTS unavailable (%s)", type(exc).__name__)
-            edge_notice = f"Edge TTS failed ({type(exc).__name__})."
-            fallback_notice = " ".join(
-                part
-                for part in (
-                    fallback_notice,
-                    edge_notice,
-                    "Using a female system voice.",
-                )
-                if part
-            )
-
-    if result is None and sys.platform == "win32":
-        try:
-            from openjarvis.speech.sapi_tts import WindowsSAPITTSBackend
-
-            backend = WindowsSAPITTSBackend()
-            if not backend.health():
-                raise RuntimeError("Windows SAPI is unavailable.")
-            result = await asyncio.to_thread(
-                backend.synthesize,
-                text,
-                speed=body.speed or 1.0,
-                output_format="wav",
-            )
-        except Exception as exc:
-            logger.warning(
-                "Female SAPI Friday TTS unavailable (%s)", type(exc).__name__
-            )
-
-    if result is None:
-        raise HTTPException(
-            status_code=503,
-            detail="No female Friday speech backend is available.",
-        )
+        _, _, speed = voice_preferences(config)
+    result, voice_id, fallback_notice = await _synthesize_tts_chain(
+        request,
+        text,
+        speed=speed,
+        output_format="mp3",
+    )
 
     audio_format = result.format.lower()
+    audio = result.audio
+    if audio_format == "pcm":
+        from openjarvis.speech.tts import pcm16_mono_to_wav
+
+        audio = pcm16_mono_to_wav(audio, result.sample_rate)
+        audio_format = "wav"
     media_types = {
         "mp3": "audio/mpeg",
         "wav": "audio/wav",
@@ -1485,10 +1553,10 @@ async def synthesize_friday_speech(body: SpeechSynthesizeRequest):
         "flac": "audio/flac",
     }
     return Response(
-        content=result.audio,
+        content=audio,
         media_type=media_types.get(audio_format, "application/octet-stream"),
         headers={
-            "X-Voice-Id": result.voice_id or "",
+            "X-Voice-Id": result.voice_id or voice_id,
             "X-Audio-Format": audio_format,
             **({"X-Fallback-Notice": fallback_notice} if fallback_notice else {}),
         },
@@ -1507,37 +1575,19 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
             detail=f"Text exceeds {_MAX_TTS_CHARS} characters",
         )
 
-    backend = await _resolve_tts_backend(request)
-    if backend is None:
-        raise HTTPException(
-            status_code=501, detail="No text-to-speech backend available"
-        )
+    config = getattr(request.app.state, "config", None)
+    speed = body.speed if body.speed is not None else 1.0
+    if config is not None and body.speed is None:
+        from openjarvis.speech._tts_discovery import voice_preferences
 
-    voice_id, speed = _tts_voice_and_speed(request, backend)
-    if body.voice_id:
-        voice_id = body.voice_id
-    if body.speed is not None:
-        speed = body.speed
-
-    try:
-        output_format = (
-            "pcm" if getattr(backend, "backend_id", "") == "openrouter_tts" else "wav"
-        )
-        result = await asyncio.to_thread(
-            backend.synthesize,
-            text,
-            voice_id=voice_id,
-            speed=speed,
-            output_format=output_format,
-        )
-    except Exception as exc:
-        logger.exception("Speech synthesis failed")
-        detail = (
-            str(exc)
-            if getattr(backend, "backend_id", "") == "openrouter_tts"
-            else "Speech synthesis failed"
-        )
-        raise HTTPException(status_code=500, detail=detail) from exc
+        _, _, speed = voice_preferences(config)
+    result, voice_id, fallback_notice = await _synthesize_tts_chain(
+        request,
+        text,
+        speed=speed,
+        output_format="wav",
+        requested_voice_id=body.voice_id or "",
+    )
 
     media_types = {"wav": "audio/wav", "mp3": "audio/mpeg", "pcm": "audio/pcm"}
     audio_format = (result.format or "wav").lower()
@@ -1554,6 +1604,7 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
             "X-Voice-Id": result.voice_id or voice_id,
             "X-Sample-Rate": str(result.sample_rate),
             "X-Audio-Format": audio_format,
+            **({"X-Fallback-Notice": fallback_notice} if fallback_notice else {}),
         },
     )
 

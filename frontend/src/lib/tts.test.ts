@@ -81,7 +81,7 @@ function deferred<T>() {
 
 describe('shared voice output', () => {
   it('plays one utterance and reports which message owns it', async () => {
-    synth.mockResolvedValue(new Blob(['wav']));
+    synth.mockResolvedValue({ audio: new Blob(['wav']), fallbackNotice: null });
 
     await useTtsStore.getState().speak('m1', 'Hallo');
 
@@ -92,7 +92,7 @@ describe('shared voice output', () => {
   });
 
   it('starting a second message stops the first instead of overlapping it', async () => {
-    synth.mockResolvedValue(new Blob(['wav']));
+    synth.mockResolvedValue({ audio: new Blob(['wav']), fallbackNotice: null });
 
     await useTtsStore.getState().speak('m1', 'Erste');
     const first = FakeAudio.instances[0];
@@ -105,9 +105,9 @@ describe('shared voice output', () => {
   });
 
   it('aborts a synthesis that is superseded before it resolves', async () => {
-    const pending = deferred<Blob>();
+    const pending = deferred<{ audio: Blob; fallbackNotice: string | null }>();
     synth.mockReturnValueOnce(pending.promise);
-    synth.mockResolvedValueOnce(new Blob(['wav']));
+    synth.mockResolvedValueOnce({ audio: new Blob(['wav']), fallbackNotice: null });
 
     const firstCall = useTtsStore.getState().speak('m1', 'Erste');
     const signal = synth.mock.calls[0][1]?.signal as AbortSignal;
@@ -117,7 +117,7 @@ describe('shared voice output', () => {
     expect(signal.aborted).toBe(true);
 
     // The stale response must not start playback or leak its blob URL.
-    pending.resolve(new Blob(['stale']));
+    pending.resolve({ audio: new Blob(['stale']), fallbackNotice: null });
     await firstCall;
 
     expect(FakeAudio.instances).toHaveLength(1);
@@ -125,7 +125,7 @@ describe('shared voice output', () => {
   });
 
   it('stop() halts playback and revokes the blob URL', async () => {
-    synth.mockResolvedValue(new Blob(['wav']));
+    synth.mockResolvedValue({ audio: new Blob(['wav']), fallbackNotice: null });
 
     await useTtsStore.getState().speak('m1', 'Hallo');
     useTtsStore.getState().stop();
@@ -137,7 +137,7 @@ describe('shared voice output', () => {
   });
 
   it('finishing playback leaves no error behind', async () => {
-    synth.mockResolvedValue(new Blob(['wav']));
+    synth.mockResolvedValue({ audio: new Blob(['wav']), fallbackNotice: null });
 
     await useTtsStore.getState().speak('m1', 'Hallo');
     const el = FakeAudio.instances[0];
@@ -174,6 +174,19 @@ describe('shared voice output', () => {
     useTtsStore.getState().ensureHealth();
 
     expect(health).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a provider fallback notice without recording a playback error', async () => {
+    const notice = 'OpenRouter TTS failed; using ElevenLabs.';
+    synth.mockResolvedValue({
+      audio: new Blob(['wav']),
+      fallbackNotice: notice,
+    });
+
+    await expect(useTtsStore.getState().speak('m1', 'Hello')).resolves.toBe(notice);
+
+    expect(useTtsStore.getState().error).toBeNull();
+    expect(useTtsStore.getState().state).toBe('speaking');
   });
 
   it('shares a pending health probe so autoplay can wait for model loading', async () => {

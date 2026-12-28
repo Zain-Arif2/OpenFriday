@@ -191,6 +191,7 @@ export interface ServerInfo {
   model: string;
   agent: string | null;
   engine: string;
+  user_name?: string;
 }
 
 // --- Log Types ---

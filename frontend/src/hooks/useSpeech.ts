@@ -10,6 +10,22 @@ import {
 
 export type SpeechState = 'idle' | 'recording' | 'transcribing';
 
+export const RECORDING_TOO_SHORT_MESSAGE = 'Recording too short, try again';
+const MIN_RECORDING_DURATION_MS = 500;
+const MIN_RECORDING_SIZE_BYTES = 1024;
+
+export function isRecordingTooShort(
+  blob: Blob,
+  durationMs: number,
+  speechDetected = true,
+): boolean {
+  return (
+    !speechDetected
+    || durationMs < MIN_RECORDING_DURATION_MS
+    || blob.size < MIN_RECORDING_SIZE_BYTES
+  );
+}
+
 export function shouldStopAfterSilence(
   hasSpeech: boolean,
   silenceStartedAt: number | null,
@@ -76,9 +92,11 @@ export function useSpeech(
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const recordingStartedAtRef = useRef<number | null>(null);
   const backendRef = useRef<string | undefined>(undefined);
   const noticeShownRef = useRef(false);
   const stopPreviewRef = useRef<(() => void) | null>(null);
+  const speechDetectedRef = useRef(false);
 
   // Check whether server-side speech recognition is available before recording.
   useEffect(() => {
@@ -91,7 +109,7 @@ export function useSpeech(
         backendRef.current = health.backend;
         setAvailable(health.available);
         if (!health.available) {
-          setError(health.reason || 'No server-side speech recognizer is available.');
+          setError('Speech recognition is unavailable. Check your speech settings and try again.');
         }
       })
       .catch(() => {
@@ -102,6 +120,7 @@ export function useSpeech(
 
   const startRecording = useCallback(async (): Promise<void> => {
     setError(null);
+    speechDetectedRef.current = false;
 
     if (backendRef.current === 'openrouter' && !noticeShownRef.current) {
       const accepted = window.confirm(
@@ -160,6 +179,7 @@ export function useSpeech(
           if (!recorder || recorder.state !== 'recording' || silenceNotified) return;
           if (level >= 0.06) {
             hasSpeech = true;
+            speechDetectedRef.current = true;
             silenceStartedAt = null;
           } else if (hasSpeech) {
             silenceStartedAt ??= Date.now();
@@ -182,6 +202,7 @@ export function useSpeech(
       };
 
       recorder.start();
+      recordingStartedAtRef.current = Date.now();
       mediaRecorderRef.current = recorder;
       recorder.addEventListener('stop', () => {
         if (levelTimer !== null) window.clearInterval(levelTimer);
@@ -189,7 +210,7 @@ export function useSpeech(
         setAudioLevel(0);
       }, { once: true });
       setState('recording');
-    } catch (err) {
+    } catch {
       stopPreviewRef.current?.();
       stopPreviewRef.current = null;
       setError('Microphone access denied');
@@ -216,6 +237,20 @@ export function useSpeech(
 
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         chunksRef.current = [];
+        const recordingDurationMs =
+          recordingStartedAtRef.current === null
+            ? 0
+            : Date.now() - recordingStartedAtRef.current;
+        recordingStartedAtRef.current = null;
+
+        const speechDetected = speechDetectedRef.current;
+        speechDetectedRef.current = false;
+        if (isRecordingTooShort(blob, recordingDurationMs, speechDetected)) {
+          setState('idle');
+          setError(RECORDING_TOO_SHORT_MESSAGE);
+          reject(new Error(RECORDING_TOO_SHORT_MESSAGE));
+          return;
+        }
 
         try {
           const result = await transcribeAudio(blob);
@@ -225,11 +260,11 @@ export function useSpeech(
           }
           setState('idle');
           resolve(result.text);
-        } catch (err) {
+        } catch {
           setState('idle');
-          const msg = err instanceof Error ? err.message : 'Transcription failed';
-          setError(msg);
-          reject(err);
+          const message = 'Speech transcription failed. Please try again.';
+          setError(message);
+          reject(new Error(message));
         }
       };
 
@@ -237,12 +272,39 @@ export function useSpeech(
     });
   }, [onFallback]);
 
+  const cancelRecording = useCallback(() => {
+    stopPreviewRef.current?.();
+    stopPreviewRef.current = null;
+    const recorder = mediaRecorderRef.current;
+    const finish = () => {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      mediaRecorderRef.current = null;
+      chunksRef.current = [];
+      recordingStartedAtRef.current = null;
+      speechDetectedRef.current = false;
+      setAudioLevel(0);
+      setState('idle');
+    };
+    if (recorder?.state === 'recording') {
+      recorder.onstop = finish;
+      try {
+        recorder.stop();
+      } catch {
+        finish();
+      }
+    } else {
+      finish();
+    }
+  }, []);
+
   return {
     state,
     error,
     available,
     startRecording,
     stopRecording,
+    cancelRecording,
     isRecording: state === 'recording',
     isTranscribing: state === 'transcribing',
     audioLevel,

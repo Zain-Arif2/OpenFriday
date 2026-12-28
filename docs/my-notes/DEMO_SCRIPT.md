@@ -1,76 +1,86 @@
-# OpenFriday three-minute demo
+# OpenFriday: 3-minute demo script
 
-## Assistant orb (Phase 1)
+## Before recording
 
-Open the empty chat to show the larger Friday orb and greeting. Start a chat request and point out the Thinking state; use the mic button or page-focused Space push-to-talk to show Listening; play a reply aloud to show Speaking. Mention the brief error and dim offline states, reduced-motion behavior, and that browser hotkeys are page-scoped. The browser microphone/audio demo is **not run** unless real devices and configured STT/TTS backends are available.
+- Start Friday with a working chat model and check `uv run friday --help`.
+- Set `GITHUB_USER` in the terminal. Example for PowerShell:
+  `$env:GITHUB_USER = "your-github-username"`.
+- Install the project skills with `uv run friday skill install-local`.
+- Prepare a few sample tasks, including one overdue task, so the task skill has useful data.
+- For the web voice demo, open Cloud Models and save the Groq key there. Do not show or speak any key. Confirm the model list loads and select a Groq chat model. ElevenLabs speech needs its server-side key and configured female voice; fallback speech may be used if a service is unavailable.
+- Have the web app open at `http://127.0.0.1:8000/friday`, with microphone permission enabled. Record the real mic flow only if the services and microphone are working.
+- Keep terminal commands and outputs visible, but never show secret values.
 
-## Global talk and hint overlay (Phases 2–3)
+## Recording script (about 3 minutes)
 
-On Windows, run `uv run friday talk`, hold Ctrl+Alt+Space while speaking, and release to send; show the terminal state indicator. With `FRIDAY_DESKTOP_LEVEL=2`, ask Friday to call `show_hint` at a visible screen point and show the amber ring/arrow passing clicks through. Press Esc to clear the hint. Real microphone and display recording are **not run** until tested on the demo PC.
+### 0:00–0:25 — What OpenFriday is
 
-## Desktop control voice demo (Phase 3)
+**Show:** README title, the “What I added” table, then the architecture diagram in `docs/my-notes/ARCHITECTURE.md`.
 
-Say: “Friday, open Chrome.” Then say: “Friday, open Gmail.” Choose a non-default app from `friday apps list`, say its name, show the resolved shortcut path and answer “yes, always.” Show `friday apps trust list`. Say: “Friday, open my OpenFriday project folder” and ask for a filename in Documents. Then say: “Friday, create a folder called Demo Notes and open it”; Friday speaks the full path and waits for spoken “yes.” Finish with “Friday, open cmd” and then “Friday, open payload.bat”; both must be refused. Simple app, URL and folder-create phrases are routed directly before model inference. A real voice recording is **not run** until microphone and STT/TTS setup is available.
+**Say:** “This is OpenFriday, my personal-assistant fork of OpenJarvis. I kept the Python package compatible, added a Friday identity and local-first setup, and kept the Apache 2.0 license. The CLI and Python SDK use the core directly; the web UI talks to the same core through the FastAPI server. The core connects agents, tools and skills to local or cloud models.”
 
-Use the repository root as the working directory. Before the demo, make sure `OPENROUTER_API_KEY` is set in the shell environment and set `GITHUB_USER=Zain-Arif2`. Keep the key out of source files. This script uses OpenRouter model `openrouter/google/gemma-4-26b-a4b-it:free` for chat, tool, and standup demos. The first command installs example skills for the current Windows user; use the POSIX alternative shown in the README on macOS/Linux.
-
-## 0:00–0:25 — Rebrand
+**Run:**
 
 ```powershell
 uv run friday --version
 uv run friday --help
 ```
 
-These non-interactive CLI checks were run successfully: the version printed `OpenFriday, version 0.0.0+unknown` and help identified OpenFriday.
+“The `friday` command is the new name; `jarvis` remains as an alias.”
 
-Show the Friday command and persona. Mention that `jarvis` remains available as an alias. The local preset uses Ollama with `qwen3.5:0.8b`; this demo uses OpenRouter explicitly for the requests below.
+### 0:25–1:05 — Deterministic skills
 
-## 0:25–1:10 — Skills
+**Show:** The installed skill list and run both skills. Keep `GITHUB_USER` set in the terminal environment.
 
 ```powershell
-New-Item -ItemType Directory -Force "$HOME\.openjarvis\skills" | Out-Null; Copy-Item .\my_skills\*.toml "$HOME\.openjarvis\skills\"
+uv run friday skill install-local
 uv run friday skill list
-$cloudModel = "openrouter/google/gemma-4-26b-a4b-it:free"
-uv run friday ask --cloud --model $cloudModel --agent orchestrator --tools task_tracker "Add a task to review the Friday demo due 2027-01-15."
-uv run friday ask --cloud --model $cloudModel --agent orchestrator --tools task_tracker "List my tasks."
+uv run friday skill run task-triage
+uv run friday skill run repo-health-check
 ```
 
-The copy command was run against an isolated temporary skill directory, not the real user directory; `friday skill list` showed both skills. Earlier task-add and list checks used local `qwen3:4b`. The OpenRouter tool-call commands above are **not run** yet; verify them during the demo after the API key is available in the shell environment.
+**Say:** “These are useful, repeatable workflows, not extra model calls. Task triage ranks open tasks by overdue status, due date, then undated tasks, and gives a short reason. Repo health check picks the three oldest pushes returned by GitHub and reports days since each push. The GitHub username comes from `GITHUB_USER`; no token is needed for public repositories.”
 
-Explain that skills are discoverable tool workflows, while `task_tracker` stores the task data locally.
+### 1:05–1:40 — Daily standup agent
 
-## 1:10–2:00 — Standup agent
-
-Set `GITHUB_USER` before the recording, or provide your own GitHub username to the first request. This part needs OpenRouter access and internet access to GitHub.
+**Run:**
 
 ```powershell
-uv run friday ask --cloud --model $cloudModel --agent orchestrator --tools github_repos "Which repositories are stale?"
-uv run friday ask --cloud --model $cloudModel --agent dev_standup --tools task_tracker,github_repos "standup"
-uv run friday standup --no-speak --engine cloud --model $cloudModel
+uv run friday ask --agent dev_standup --tools task_tracker,github_repos "standup"
 ```
 
-Earlier repository and standup checks used local `qwen3:4b`. The OpenRouter versions of these commands are **not run** in this verification because the key is not available in the execution shell. Do not claim the cloud demo succeeded until their real output is recorded.
+**Say:** “Unlike those deterministic skills, this agent gathers task and repository tool results, then asks the selected chat model for one short briefing. I explicitly pass the agent and tools because a plain `ask` does not automatically run this tool loop.”
 
-Point out the tasks and repo status being combined into a short briefing. The default `ask` mode does not automatically choose tools, so these commands pass both the agent and tool names.
+**Show:** The resulting priorities and repository rationale. If a data source is unavailable, point out that the agent reports it rather than pretending it succeeded.
 
-## 2:00–2:45 — Hands-free voice
+### 1:40–2:35 — Groq picker and Friday voice
+
+**Show:** Cloud Models briefly: the Groq key box, its Connected state, and the available `groq/<model-id>` options. Do not reveal the key. Then return to `/friday`.
+
+**Say:** “The key is saved locally, not sent to the browser. The selected model is used for voice replies too. Speech audio goes to Groq for transcription; reply text is sent to the configured speech service.”
+
+**Action:** Hold Space or the mic button and say: “Friday, give me one useful next step for today.” Show the live speech preview above the orb, release, and show the final transcript replacing it. Point out the matching new Actions entry, the reply, and the model label. If speech services fail or hit a limit, show the single fallback notice and identify the model that answered.
+
+**Say:** “ElevenLabs is tried first, then a female Edge voice, then a female browser or Windows voice. In the daemon, the Friday wake word is checked locally; audio is sent for transcription only after wake and recording stops on silence.”
+
+### 2:35–3:00 — Close
+
+**Show:** Quick terminal montage of the hands-free CLI and the other additions, then the README setup and environment-variable names.
 
 ```powershell
-uv run friday listen --wake-word friday --agent orchestrator
+uv run friday listen --help
+uv run friday daemon status
+uv run friday apps list
+uv run friday scheduler list
 ```
 
-**Not run:** this needs a microphone and configured STT/TTS backends. A real audio check is part of the manual test checklist.
+**Say:** “I also added safe desktop app opening and a weekday standup scheduler. Someone else can install it from the README, configure only the services they want, and start with the local Ollama preset. I learned that tracing the actual entry point, agent loop, tool registry and engine router is more reliable than guessing from a feature name—and it makes additions easier to fit into the project’s existing patterns.”
 
-Say: “Friday, what time is it?” Then say a sentence without “Friday” and show it is ignored. Say “Friday” alone, wait for “Yes?”, then ask “Tell me a short joke.” Finish with “Friday, goodbye.” This step needs a microphone, configured STT and TTS backends, and a local model.
+## If a live dependency is unavailable
 
-## 2:45–3:00 — Close
+Do not fake output. Briefly show the relevant UI or command and say what could not be exercised:
 
-The GUI was checked in Chrome with Playwright: page title `OpenFriday`, amber accent `#F59E0B`, and the assistant rendered the reply `UI_REPLY_FINAL` after a chat message. `uv run friday gui` was not launched during this check because the existing Vite and API dev servers were already running. Close by mentioning the Apache 2.0 license and the OpenJarvis fork credit in the README.
-
-# Friday mode demo
-
-1. Open `http://127.0.0.1:8000/friday` (or enable **Open in Friday mode by default** in Speech settings).
-2. Show the minimal OpenFriday header, selected model, live orb, transcript area, waveform, and microphone/speaker/exit controls.
-3. Hold Space or the orb, say a short prompt, and release. Show listening, thinking, streamed reply, and spoken playback if the configured TTS backend is available.
-4. Point out that the same in-session voice turn is visible in normal chat, and that audio and transcript content are not written to activity logs or localStorage.
-5. Exit with Esc to return to normal chat. Clarify that browser hotkeys are page-only and the “Hello Friday” wake loop is CLI/desktop only.
+- No Groq access: “Live cloud chat/transcription not run; this view shows where the key is configured.”
+- No GitHub network or `GITHUB_USER`: “Live repository lookup not run.”
+- No microphone: “Real voice round trip not run; the preview and transcript flow needs a microphone to demonstrate.”
+- No TTS service: “Spoken reply not run; text reply is visible, and the configured fallback is shown.”

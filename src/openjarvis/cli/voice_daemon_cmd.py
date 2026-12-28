@@ -429,6 +429,8 @@ def daemon_start(detach: bool, port: int) -> None:
             st["last_caption"] = caption
         if reply:
             st["last_reply"] = reply
+        if caption or reply:
+            st["last_event_at"] = time.time()
         write_daemon_state(st)
 
     def _say_blocking(text: str) -> float:

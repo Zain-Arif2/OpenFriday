@@ -84,9 +84,15 @@ interface InputAreaProps {
   hidden?: boolean;
   fridayMode?: boolean;
   onSpeechError?: (message: string) => void;
+  speechBlocked?: boolean;
 }
 
-export function InputArea({ hidden = false, fridayMode = false, onSpeechError }: InputAreaProps) {
+export function InputArea({
+  hidden = false,
+  fridayMode = false,
+  onSpeechError,
+  speechBlocked = false,
+}: InputAreaProps) {
   const [input, setInput] = useState('');
   const [agentToolsEnabled, setAgentToolsEnabled] = useState(fridayMode);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -120,6 +126,7 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
     audioLevel: speechAudioLevel,
     startRecording,
     stopRecording,
+    cancelRecording,
   } = useSpeech(true, onSpeechError);
 
   useEffect(() => {
@@ -148,12 +155,17 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
     prevModelRef.current = selectedModel;
   }, [selectedModel, streamState.isStreaming, resetStream]);
 
-  const micDisabled = !speechEnabled || !speechAvailable || streamState.isStreaming;
+  const micDisabled =
+    !speechEnabled || !speechAvailable || streamState.isStreaming || speechBlocked;
   const micReason: 'not-enabled' | 'no-backend' | 'streaming' | undefined =
     !speechEnabled ? 'not-enabled'
     : !speechAvailable ? 'no-backend'
     : streamState.isStreaming ? 'streaming'
     : undefined;
+
+  useEffect(() => {
+    if (speechBlocked && speechState === 'recording') cancelRecording();
+  }, [cancelRecording, speechBlocked, speechState]);
 
   useEffect(() => {
     if (speechError) {
@@ -166,6 +178,7 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
   }, [speechError, onSpeechError]);
 
   const handleMicClick = useCallback(async () => {
+    if (micDisabled) return;
     if (speechState === 'recording') {
       try {
         const text = await stopRecording();
@@ -178,7 +191,7 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
     } else {
       await startRecording();
     }
-  }, [speechState, startRecording, stopRecording]);
+  }, [micDisabled, speechState, startRecording, stopRecording]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -630,7 +643,7 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
       : event.ctrlKey && event.altKey && !event.repeat
         && (event.code.startsWith('Control') || event.code.startsWith('Alt'));
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!speechEnabled || !speechAvailable || isEditable(event.target) || streamState.isStreaming) return;
+      if (micDisabled || isEditable(event.target)) return;
       if (!pushToTalkHeldRef.current && matchesKey(event)) {
         event.preventDefault();
         pushToTalkHeldRef.current = true;
@@ -668,7 +681,7 @@ export function InputArea({ hidden = false, fridayMode = false, onSpeechError }:
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('speech-recording-silence', onSilence);
     };
-  }, [pushToTalkKey, speechEnabled, speechAvailable, streamState.isStreaming, startRecording, stopRecording, sendRecognizedText, handleMicHoldEnd]);
+  }, [pushToTalkKey, micDisabled, startRecording, stopRecording, sendRecognizedText, handleMicHoldEnd]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {

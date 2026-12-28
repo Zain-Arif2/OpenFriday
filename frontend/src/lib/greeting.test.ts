@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getGreeting, getTimeBucket, pickPersonaGreeting } from './greeting';
+import {
+  buildFridayGreeting,
+  getGreeting,
+  getTimeBucket,
+  pickPersonaGreeting,
+} from './greeting';
 
 describe('persona greetings', () => {
   it('maps hours to morning, afternoon, evening, and night buckets', () => {
@@ -23,6 +28,14 @@ describe('persona greetings', () => {
 
     const named = pickPersonaGreeting(14, { userName: 'Ayesha', honorific: 'maam', random: () => 0.3 });
     expect(named).toContain('Ayesha');
+  });
+
+  it('builds a time-aware Friday greeting with the configured name and skills', () => {
+    expect(buildFridayGreeting('Zain', 9)).toBe(
+      "Good morning, Zain. How can I help? I can give you today's briefing, pick your top tasks, or check your repos.",
+    );
+    expect(buildFridayGreeting('Ayesha', 15)).toMatch(/^Good afternoon, Ayesha\./);
+    expect(buildFridayGreeting('  ', 1)).toMatch(/^Working late, there\./);
   });
 });
 

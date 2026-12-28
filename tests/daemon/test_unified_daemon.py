@@ -73,7 +73,15 @@ def test_daemon_status_ignores_stale_live_state_after_process_exit(
 ) -> None:
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     write_daemon_state(
-        {"running": True, "voice_state": "listening", "started_at": 1.0, "ram_mb": 10}
+        {
+            "running": True,
+            "voice_state": "listening",
+            "started_at": 1.0,
+            "ram_mb": 10,
+            "last_caption": "Hear me?",
+            "last_reply": "Yes, sir?",
+            "last_event_at": 1.0,
+        }
     )
     from openjarvis.server.app import create_app
 
@@ -84,3 +92,6 @@ def test_daemon_status_ignores_stale_live_state_after_process_exit(
     assert response.json()["running"] is False
     assert response.json()["voice_state"] == "stopped"
     assert response.json()["ram_mb"] is None
+    assert response.json()["last_caption"] == ""
+    assert response.json()["last_reply"] == ""
+    assert response.json()["last_event_at"] == 0.0

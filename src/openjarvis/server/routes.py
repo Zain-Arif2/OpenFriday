@@ -1636,8 +1636,9 @@ async def daemon_status_endpoint():
         "wake_words": wake_words,
         "detectors": {w: detector_for_wake_word(w) for w in wake_words},
         "ram_mb": state.get("ram_mb") if running else None,
-        "last_caption": state.get("last_caption", ""),
-        "last_reply": state.get("last_reply", ""),
+        "last_caption": state.get("last_caption", "") if running else "",
+        "last_reply": state.get("last_reply", "") if running else "",
+        "last_event_at": state.get("last_event_at", 0.0) if running else 0.0,
     }
 
 
@@ -2280,10 +2281,18 @@ async def server_info(request: Request):
     # Fall back to configured agent name if agent didn't instantiate
     if agent_id is None:
         agent_id = getattr(request.app.state, "agent_name", None)
+    config = getattr(request.app.state, "config", None)
+    if config is None:
+        from openjarvis.core.config import load_config
+
+        config = load_config()
+    persona = getattr(config, "persona", None)
+    user_name = str(getattr(persona, "user_name", "Zain") or "Zain").strip()
     return {
         "model": getattr(request.app.state, "model", ""),
         "agent": agent_id,
         "engine": getattr(request.app.state, "engine_name", ""),
+        "user_name": user_name or "Zain",
     }
 
 

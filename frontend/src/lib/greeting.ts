@@ -43,6 +43,14 @@ export function getGreeting(hour = new Date().getHours()): string {
   return 'Working late';
 }
 
+export function buildFridayGreeting(
+  userName: string,
+  hour = new Date().getHours(),
+): string {
+  const name = userName.trim() || 'there';
+  return `${getGreeting(hour)}, ${name}. How can I help? I can give you today's briefing, pick your top tasks, or check your repos.`;
+}
+
 export function pickPersonaGreeting(
   hour = new Date().getHours(),
   options: { userName?: string; honorific?: string; random?: () => number } = {},

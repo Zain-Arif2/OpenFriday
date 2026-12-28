@@ -656,9 +656,8 @@ export async function transcribeAudio(
         language: opts.language ?? null,
         apiKey: getApiKey() || null,
       });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(msg || 'Transcription failed');
+    } catch {
+      throw new Error('Speech transcription failed. Please try again.');
     }
   }
   const formData = new FormData();
@@ -670,14 +669,7 @@ export async function transcribeAudio(
     body: formData,
   });
   if (!res.ok) {
-    let detail = "";
-    try {
-      const body = await res.json();
-      detail = typeof body.detail === 'string' ? body.detail : "";
-    } catch {
-      // Keep the status-only message below when the body is not JSON.
-    }
-    throw new Error(detail || `Transcription failed: ${res.status}`);
+    throw new Error('Speech transcription failed. Please try again.');
   }
   return res.json();
 }
@@ -693,7 +685,7 @@ export interface TtsHealth {
 export async function synthesizeSpeech(
   text: string,
   opts: { voiceId?: string; speed?: number; signal?: AbortSignal } = {},
-): Promise<Blob> {
+): Promise<{ audio: Blob; fallbackNotice: string | null }> {
   const res = await apiFetch(`/v1/speech/synthesize`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -710,7 +702,10 @@ export async function synthesizeSpeech(
     }
     throw new Error(detail || `Speech synthesis failed: ${res.status}`);
   }
-  return res.blob();
+  return {
+    audio: await res.blob(),
+    fallbackNotice: res.headers.get('x-fallback-notice'),
+  };
 }
 
 export async function synthesizeFridaySpeech(

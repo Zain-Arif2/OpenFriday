@@ -136,7 +136,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     try {
       const synthesis = friday
         ? await synthesizeFridaySpeech(trimmed, { signal: ac.signal })
-        : { audio: await synthesizeSpeech(trimmed, { signal: ac.signal }), fallbackNotice: null };
+        : await synthesizeSpeech(trimmed, { signal: ac.signal });
       if (mine !== token) return null;
 
       const url = URL.createObjectURL(synthesis.audio);
@@ -203,9 +203,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
           set({ state: 'speaking', speakingId: id, error: null, errorId: null });
           window.speechSynthesis.cancel();
           window.speechSynthesis.speak(utterance);
-          return friday
-            ? 'Online speech is unavailable; using a female browser voice.'
-            : null;
+          return 'Online speech is unavailable; using a female browser voice.';
         } catch {
           // Fall through to reporting the original error.
         }

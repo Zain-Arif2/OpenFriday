@@ -173,7 +173,50 @@ def test_transcribe_endpoint_surfaces_backend_error(client, mock_speech_backend)
     )
 
     assert response.status_code == 500
-    assert "missing cublas64_12.dll" in response.json()["detail"]
+    assert response.json()["detail"] == "Speech transcription failed. Please try again."
+    assert "missing cublas64_12.dll" not in response.text
+
+
+def test_groq_failure_fallback_hides_local_decoder_path_and_logs_metadata(
+    client, mock_speech_backend, monkeypatch, caplog
+):
+    caplog.set_level("INFO")
+    monkeypatch.setenv("GROQ_API_KEY", "mock-only-secret")
+    mock_speech_backend.backend_id = "faster-whisper"
+    temp_path = r"C:\Users\private\AppData\Local\Temp\recording.webm"
+    mock_speech_backend.transcribe.side_effect = RuntimeError(
+        f"[Errno 541478725] End of file: {temp_path}"
+    )
+
+    with patch(
+        "openjarvis.speech.groq.GroqWhisperSTTBackend.transcribe",
+        side_effect=RuntimeError("mock Groq request failure"),
+    ):
+        response = client.post(
+            "/v1/speech/transcribe",
+            files={"file": ("recording.webm", b"mock webm", "audio/webm")},
+        )
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Speech transcription failed. Please try again."
+    assert temp_path not in response.text
+    assert temp_path not in caplog.text
+    assert "upload_bytes=9 format=webm" in caplog.text
+    assert "backend=groq" in caplog.text
+    assert "backend=faster-whisper fallback=True" in caplog.text
+    assert "mock webm" not in caplog.text
+    assert "mock-only-secret" not in caplog.text
+
+
+def test_transcribe_rejects_empty_upload(client, mock_speech_backend):
+    response = client.post(
+        "/v1/speech/transcribe",
+        files={"file": ("recording.webm", b"", "audio/webm")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Recording too short, try again"
+    mock_speech_backend.transcribe.assert_not_called()
 
 
 def test_transcribe_no_file(client):
@@ -423,35 +466,82 @@ def test_synthesize_rejects_oversized_text(mock_tts_backend):
     mock_tts_backend.synthesize.assert_not_called()
 
 
-def test_synthesize_without_backend_returns_501():
+def test_synthesize_without_provider_returns_browser_fallback(monkeypatch):
     client = _tts_app(None)
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
 
-    response = client.post("/v1/speech/synthesize", json={"text": "Hallo"})
+    class UnavailableEdge:
+        def __init__(self, *, voice):
+            pass
 
-    assert response.status_code == 501
+        def health(self):
+            return False
+
+    with patch("openjarvis.speech.edge_tts_backend.EdgeTTSBackend", UnavailableEdge):
+        response = client.post("/v1/speech/synthesize", json={"text": "Hallo"})
+
+    assert response.status_code == 503
+    assert "female browser voice" in response.json()["detail"]
 
 
-def test_synthesize_surfaces_backend_failure(mock_tts_backend):
+def test_synthesize_uses_browser_fallback_status_after_server_failures(
+    mock_tts_backend, monkeypatch
+):
     mock_tts_backend.synthesize.side_effect = RuntimeError("voice model missing")
     client = _tts_app(mock_tts_backend)
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
 
-    response = client.post("/v1/speech/synthesize", json={"text": "Hallo"})
+    class UnavailableEdge:
+        def __init__(self, *, voice):
+            pass
 
-    assert response.status_code == 500
-    assert response.json()["detail"] == "Speech synthesis failed"
+        def health(self):
+            return False
+
+    with patch("openjarvis.speech.edge_tts_backend.EdgeTTSBackend", UnavailableEdge):
+        response = client.post("/v1/speech/synthesize", json={"text": "Hallo"})
+
+    assert response.status_code == 503
+    assert "voice model missing" not in response.text
 
 
-def test_synthesize_surfaces_safe_openrouter_reason(mock_tts_backend):
+def test_synthesize_falls_back_after_openrouter_402(mock_tts_backend, monkeypatch):
+    from openjarvis.speech.tts import TTSResult
+
     mock_tts_backend.backend_id = "openrouter_tts"
     mock_tts_backend.synthesize.side_effect = RuntimeError(
         "OpenRouter has no available credits (402)"
     )
     client = _tts_app(mock_tts_backend)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID", "configured-female-voice")
 
-    response = client.post("/v1/speech/synthesize", json={"text": "Hello"})
+    class FakeElevenLabs:
+        backend_id = "elevenlabs"
 
-    assert response.status_code == 500
-    assert response.json()["detail"] == "OpenRouter has no available credits (402)"
+        def __init__(self, **kwargs):
+            assert kwargs["voice_id"] == "configured-female-voice"
+
+        def synthesize(self, text, **kwargs):
+            return TTSResult(
+                audio=b"elevenlabs-audio",
+                format="mp3",
+                voice_id=kwargs["voice_id"],
+            )
+
+    with patch(
+        "openjarvis.speech.elevenlabs_tts.ElevenLabsTTSBackend",
+        FakeElevenLabs,
+    ):
+        response = client.post("/v1/speech/synthesize", json={"text": "Hello"})
+
+    assert response.status_code == 200
+    assert response.content == b"elevenlabs-audio"
+    assert response.headers["x-fallback-notice"] == (
+        "OpenRouter TTS failed; using ElevenLabs."
+    )
 
 
 def test_synthesize_offloads_backend_work(mock_tts_backend):
@@ -596,10 +686,14 @@ def test_invalid_synthesis_does_not_load_tts_backend():
     discover.assert_not_called()
 
 
-def test_voice_id_not_reused_across_backends(mock_tts_backend):
+def test_voice_id_not_reused_across_backends(monkeypatch, mock_tts_backend):
     """A configured voice belongs to its backend; a fallback uses its own."""
     from types import SimpleNamespace
 
+    from openjarvis.speech.tts import TTSResult
+
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
     config = SimpleNamespace(
         speech=SimpleNamespace(
             tts_backend="kokoro", voice_id="bm_george", voice_speed=1.0
@@ -607,10 +701,28 @@ def test_voice_id_not_reused_across_backends(mock_tts_backend):
     )
     client = _tts_app(mock_tts_backend, config=config)
 
-    client.post("/v1/speech/synthesize", json={"text": "Hallo"})
+    class FakeEdgeTTS:
+        backend_id = "edge_tts"
 
-    # Backend is mock_tts, not the configured kokoro, so bm_george must not leak.
-    assert mock_tts_backend.synthesize.call_args.kwargs["voice_id"] != "bm_george"
+        def __init__(self, *, voice):
+            self.voice = voice
+
+        def health(self):
+            return True
+
+        def synthesize(self, text, **kwargs):
+            return TTSResult(
+                audio=b"edge-audio",
+                format="mp3",
+                voice_id=kwargs["voice_id"],
+            )
+
+    with patch("openjarvis.speech.edge_tts_backend.EdgeTTSBackend", FakeEdgeTTS):
+        response = client.post("/v1/speech/synthesize", json={"text": "Hallo"})
+
+    assert response.status_code == 200
+    assert response.headers["x-voice-id"] == "en-US-AriaNeural"
+    assert response.headers["x-voice-id"] != "bm_george"
 
 
 def test_friday_tts_requires_the_environment_voice_id(monkeypatch):
@@ -663,6 +775,8 @@ def test_friday_tts_falls_back_to_female_edge_voice(monkeypatch):
     calls = {}
 
     class FailingElevenLabs:
+        backend_id = "elevenlabs"
+
         def __init__(self, **kwargs):
             pass
 
@@ -670,6 +784,8 @@ def test_friday_tts_falls_back_to_female_edge_voice(monkeypatch):
             raise RuntimeError("ElevenLabs request failed (HTTP 429): quota exceeded")
 
     class FakeEdgeTTS:
+        backend_id = "edge_tts"
+
         def __init__(self, *, voice):
             calls["voice"] = voice
 
@@ -701,6 +817,5 @@ def test_friday_tts_falls_back_to_female_edge_voice(monkeypatch):
     assert response.content == b"edge-audio"
     assert calls["voice"] == "en-US-AriaNeural"
     assert response.headers["x-fallback-notice"] == (
-        "ElevenLabs failed (ElevenLabs request failed (HTTP 429): quota exceeded); "
-        "using female Edge TTS."
+        "ElevenLabs failed; using female Edge TTS."
     )
